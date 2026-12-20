@@ -3,8 +3,12 @@
 
 // Worded as a default, not as "use it when the output might be large": a model cannot know the
 // size of an output before it runs the command, and guesses "small" too readily.
+// The loading sentence names the summary case because hosts that defer tools unload them when
+// history is compacted, and a model resuming from a summary does not see that as a new task.
 export const GUIDANCE =
-  "token-saver keeps long tool output out of the conversation. Load its tools at the start of a task and make " +
+  "token-saver keeps long tool output out of the conversation. Its tools are often deferred: load them with " +
+  "tool search before your first read or inspection command, and again whenever earlier history has been " +
+  "replaced by a summary, since that unloads them. Make " +
   "them your default for looking at things: ts_read to read a file (whole if small; else an outline, the " +
   "sections matching `query`, or a line range), and ts_run for any command you run to inspect something " +
   "(git log/diff/status, grep, find, ls, cat). Short results come back unchanged; long ones are stored and " +
