@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, join } from "node:path";
+import { readPrice } from "./config.mjs";
 import { dataRoot } from "./paths.mjs";
 import { summarizeStore } from "./store.mjs";
 import { BYTES_PER_TOKEN } from "./text.mjs";
@@ -15,14 +16,18 @@ const DAYS = 14;
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const PAGE_FILE = new URL("./report.html", import.meta.url);
 
-function measure({ calls = 0, raw = 0, sent = 0 }) {
+/** `price` is { perMillionTokens } or null; without one, savedCost is null rather than a guess. */
+function measure({ calls = 0, raw = 0, sent = 0 }, price) {
   const saved = raw - sent;
+  const savedTokens = Math.round(saved / BYTES_PER_TOKEN);
   return {
     calls,
     rawBytes: raw,
     sentBytes: sent,
     savedBytes: saved,
-    savedTokens: Math.round(saved / BYTES_PER_TOKEN),
+    savedTokens,
+    // Each token kept out is counted once, at the price of entering the context.
+    savedCost: price ? (savedTokens / 1e6) * price.perMillionTokens : null,
     keptOut: raw ? saved / raw : 0,
   };
 }
@@ -42,6 +47,7 @@ function lastDays(count) {
 /** Totals for every project that has recorded at least one call. */
 export function collect(dataDir = dataRoot()) {
   const root = join(dataDir, "projects");
+  const price = readPrice(dataDir);
   const projects = [];
   const byDay = new Map();
   let total = NOTHING;
@@ -66,19 +72,20 @@ export function collect(dataDir = dataRoot()) {
       id,
       path: summary.project ?? null,
       name: summary.project ? basename(summary.project) : null,
-      ...measure(summary.all),
+      ...measure(summary.all, price),
       lastAt: summary.all.lastAt,
-      today: measure(summary.today),
-      tools: summary.tools.map((t) => ({ tool: t.tool, ...measure(t) })),
+      today: measure(summary.today, price),
+      tools: summary.tools.map((t) => ({ tool: t.tool, ...measure(t, price) })),
     });
   }
   projects.sort((a, b) => b.savedTokens - a.savedTokens || b.lastAt - a.lastAt);
 
   return {
     bytesPerToken: BYTES_PER_TOKEN,
-    total: measure(total),
-    today: measure(today),
-    daily: lastDays(DAYS).map((day) => ({ day, ...measure(byDay.get(day) ?? NOTHING) })),
+    price,
+    total: measure(total, price),
+    today: measure(today, price),
+    daily: lastDays(DAYS).map((day) => ({ day, ...measure(byDay.get(day) ?? NOTHING, price) })),
     projects,
     unreadable,
   };

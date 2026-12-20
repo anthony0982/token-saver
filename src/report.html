@@ -35,6 +35,7 @@
   .kpi .label { font-size: 12px; color: var(--muted); }
   .kpi .value { font-size: 28px; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; }
   .kpi.main .value { color: var(--accent); }
+  .kpi .value.unset { font-size: 18px; line-height: 35px; color: var(--muted); }
   .kpi .sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .chart { display: flex; align-items: flex-end; gap: 6px; height: 150px; }
   .col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
@@ -53,6 +54,7 @@
   .name { font-weight: 600; }
   .path, .tools { font-size: 12px; color: var(--muted); overflow-wrap: break-word; }
   .saved { font-size: 16px; font-weight: 650; color: var(--accent); }
+  .tokens { font-weight: 600; }
   .small { font-size: 12px; color: var(--muted); }
   .meter { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
   .track { width: 96px; height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
@@ -61,11 +63,17 @@
   .note { font-size: 12px; color: var(--muted); margin: 0; }
   .note + .note { margin-top: 4px; }
   .warn { color: var(--warn); }
-  @media (max-width: 760px) {
+  /* Six columns need about 800px. Below that each project becomes a card with labelled values. */
+  @media (max-width: 820px) {
     .kpis { grid-template-columns: repeat(2, 1fr); }
-    .track { display: none; }
-    th, td { padding-left: 8px; padding-right: 8px; }
     .col .num { font-size: 10px; }
+    thead { display: none; }
+    tr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+    tr:first-child { border-top: 0; padding-top: 0; }
+    td, td:first-child, td:last-child { display: block; border: 0; padding: 0; text-align: left; white-space: normal; }
+    td.project { grid-column: 1 / -1; max-width: none; }
+    td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); }
+    .meter { justify-content: flex-start; }
   }
 </style>
 </head>
@@ -77,10 +85,10 @@
   </header>
 
   <section class="kpis">
-    <div class="kpi main"><div class="label">省下的 token（估算）</div><div class="value" id="kTokens">–</div><div class="sub" id="kTokensSub">&nbsp;</div></div>
+    <div class="kpi main"><div class="label">省下的钱（估算）</div><div class="value" id="kCost">–</div><div class="sub" id="kCostSub">&nbsp;</div></div>
+    <div class="kpi"><div class="label">省下的 token（估算）</div><div class="value" id="kTokens">–</div><div class="sub" id="kTokensSub">&nbsp;</div></div>
     <div class="kpi"><div class="label">挡在上下文之外</div><div class="value" id="kPct">–</div><div class="sub" id="kPctSub">&nbsp;</div></div>
     <div class="kpi"><div class="label">调用次数</div><div class="value" id="kCalls">–</div><div class="sub" id="kCallsSub">&nbsp;</div></div>
-    <div class="kpi"><div class="label">项目数</div><div class="value" id="kProjects">–</div><div class="sub" id="kProjectsSub">&nbsp;</div></div>
   </section>
 
   <section class="panel">
@@ -92,13 +100,14 @@
     <h2>按项目</h2>
     <div class="scroll">
       <table>
-        <thead><tr><th>项目</th><th>省下的 token</th><th>挡掉比例</th><th>今天省下</th><th>最近活动</th></tr></thead>
+        <thead><tr><th>项目</th><th>省下的钱</th><th>省下的 token</th><th>挡掉比例</th><th>今天省下</th><th>最近活动</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
     <div class="empty" id="empty" hidden>还没有记录。在 VS Code 里让 agent 用一次 ts_run 或 ts_read，这里就会出现数据。</div>
   </section>
 
+  <p class="note" id="notePrice"></p>
   <p class="note" id="noteEstimate"></p>
   <p class="note">“原始”是不经 token-saver 时会进入上下文的字节数（整段命令输出、整个文件）。按行读取和检索不计入节省。</p>
   <p class="note warn" id="noteUnreadable" hidden></p>
@@ -109,6 +118,16 @@ const $ = (id) => document.getElementById(id);
 const whole = new Intl.NumberFormat("zh-CN");
 const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
 const percent = (x) => (x * 100).toFixed(1) + "%";
+
+// Two decimals, except below one cent, where that would read as zero.
+function money(amount, currency) {
+  const digits = { minimumFractionDigits: 2, maximumFractionDigits: amount !== 0 && Math.abs(amount) < 0.01 ? 4 : 2 };
+  try {
+    return new Intl.NumberFormat("zh-CN", { style: "currency", currency, ...digits }).format(amount);
+  } catch {
+    return amount.toFixed(digits.maximumFractionDigits) + " " + currency;
+  }
+}
 
 function bytes(n) {
   if (n < 1024) return n + " B";
@@ -132,8 +151,10 @@ function el(tag, className, text) {
   return node;
 }
 
-function cell(...children) {
+// `label` repeats the column heading; the narrow layout shows it above the value.
+function cell(label, ...children) {
   const td = el("td");
+  td.dataset.label = label;
   td.append(...children);
   return td;
 }
@@ -142,19 +163,21 @@ let latest;
 
 function render(d) {
   latest = d;
+  const cost = (x) => (d.price ? money(x.savedCost, d.price.currency) : "–");
+  $("kCost").textContent = d.price ? cost(d.total) : "未设置单价";
+  $("kCost").classList.toggle("unset", !d.price);
+  $("kCostSub").textContent = d.price ? "今天 " + cost(d.today) : "运行 token-saver price <每百万 token 的价格>";
   $("kTokens").textContent = whole.format(d.total.savedTokens);
   $("kTokensSub").textContent = "今天 " + whole.format(d.today.savedTokens);
   $("kPct").textContent = d.total.rawBytes ? percent(d.total.keptOut) : "–";
   $("kPctSub").textContent = bytes(d.total.rawBytes) + " → " + bytes(d.total.sentBytes);
   $("kCalls").textContent = whole.format(d.total.calls);
-  $("kCallsSub").textContent = "今天 " + whole.format(d.today.calls);
-  $("kProjects").textContent = whole.format(d.projects.length);
-  $("kProjectsSub").textContent = "今天活跃 " + d.projects.filter((p) => p.today.calls).length;
+  $("kCallsSub").textContent = "今天 " + whole.format(d.today.calls) + " · " + d.projects.length + " 个项目";
 
   const peak = Math.max(1, ...d.daily.map((x) => x.savedTokens));
   $("chart").replaceChildren(...d.daily.map((x, i) => {
     const col = el("div", "col" + (x.savedTokens ? "" : " zero") + (i === d.daily.length - 1 ? " today" : ""));
-    col.title = x.day + "：省下 " + whole.format(x.savedTokens) + " token，" + x.calls + " 次调用";
+    col.title = x.day + "：省下 " + whole.format(x.savedTokens) + " token" + (d.price ? "（" + cost(x) + "）" : "") + "，" + x.calls + " 次调用";
     const bar = el("div", "bar");
     bar.style.height = x.savedTokens ? Math.max(2, (x.savedTokens / peak) * 100) + "%" : "2px";
     col.append(el("div", "num", x.savedTokens ? compact.format(x.savedTokens) : ""), bar, el("div", "day", x.day.slice(5)));
@@ -178,15 +201,21 @@ function render(d) {
     meter.append(track, el("span", "", percent(p.keptOut)));
     tr.append(
       project,
-      cell(el("div", "saved", whole.format(p.savedTokens)), el("div", "small", bytes(p.rawBytes) + " → " + bytes(p.sentBytes))),
-      cell(meter),
-      cell(p.today.calls ? whole.format(p.today.savedTokens) : "–"),
-      cell(el("span", "small", ago(p.lastAt))),
+      cell("省下的钱", el("span", "saved", cost(p))),
+      cell("省下的 token", el("div", "tokens", whole.format(p.savedTokens)), el("div", "small", bytes(p.rawBytes) + " → " + bytes(p.sentBytes))),
+      cell("挡掉比例", meter),
+      p.today.calls
+        ? cell("今天省下", el("div", "", cost(p.today)), el("div", "small", whole.format(p.today.savedTokens) + " token"))
+        : cell("今天省下", "–"),
+      cell("最近活动", el("span", "small", ago(p.lastAt))),
     );
     return tr;
   }));
   $("empty").hidden = d.projects.length > 0;
 
+  $("notePrice").textContent = d.price
+    ? "金额 = 省下的 token × 单价（每百万 token " + money(d.price.perMillionTokens, d.price.currency) + "）。每个 token 只算一次，不含它留在上下文里之后每轮对话重复计费的部分。"
+    : "还没有设置单价，所以不显示金额。用 token-saver price 设置每百万 token 的价格后，这里会自动更新。";
   $("noteEstimate").textContent = "token 数按每 " + d.bytesPerToken + " 字节 1 个 token 估算，实际比例随模型和内容变化。";
   $("noteUnreadable").hidden = !d.unreadable;
   $("noteUnreadable").textContent = d.unreadable ? "有 " + d.unreadable + " 个项目库读取失败，未计入。" : "";

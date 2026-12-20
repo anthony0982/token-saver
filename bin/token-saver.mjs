@@ -9,7 +9,8 @@ const HELP = `token-saver <command>
   setup --remove   Undo setup (stored data in ~/.token-saver is kept)
   doctor           Check the install, and report whether VS Code has actually used it
   stats            Show the bytes kept out of context for the project in the current directory
-  report           Serve a live page with the tokens kept out, per project (--port N, default 4777)
+  report           Serve a live page with the tokens and money kept out, per project (--port N, default 4777)
+  price [n] [cur]  Show or set the price of a million context tokens, used for the money in the report
   server           Run the MCP server on stdio (VS Code starts this)
   hook <event>     Handle one hook call: JSON on stdin (VS Code starts this)
 `;
@@ -68,6 +69,22 @@ switch (command) {
     } catch (err) {
       console.error(err.code === "EADDRINUSE" ? `port ${port} is in use; try: token-saver report --port ${port + 1}` : err.message);
       process.exitCode = 1;
+    }
+    break;
+  }
+  case "price": {
+    const { readPrice, writePrice } = await import("../src/config.mjs");
+    const describe = (p) => `${p.perMillionTokens} ${p.currency} per million context tokens`;
+    if (!rest.length) {
+      const price = readPrice();
+      console.log(price ? describe(price) : "no price set; set one with: token-saver price <amount per million tokens> [currency]");
+      break;
+    }
+    try {
+      console.log(`price set: ${describe(writePrice(Number(rest[0]), rest[1] ?? "USD"))}`);
+    } catch (err) {
+      console.error(err.message);
+      process.exitCode = 2;
     }
     break;
   }

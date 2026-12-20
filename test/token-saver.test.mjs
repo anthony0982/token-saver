@@ -325,3 +325,24 @@ describe("report", () => {
     }
   });
 });
+
+describe("report money", () => {
+  const dataDir = join(scratch, "report-money");
+  const store = new Store(join(dataDir, "projects", "aaaa", "store.db"));
+  store.recordEvent("s", "ts_run", 4_000_000, 0); // one million tokens kept out
+  store.close();
+
+  test("shows no amount until a price is set, then tokens times the price", async () => {
+    const { collect } = await import("../src/report.mjs");
+    const { writePrice } = await import("../src/config.mjs");
+    assert.equal(collect(dataDir).price, null);
+    assert.equal(collect(dataDir).total.savedCost, null);
+
+    writePrice(12.5, "usd", dataDir);
+    const report = collect(dataDir);
+    assert.deepEqual(report.price, { perMillionTokens: 12.5, currency: "USD" });
+    assert.equal(report.total.savedCost, 12.5);
+    assert.equal(report.projects[0].today.savedCost, 12.5);
+    assert.throws(() => writePrice(1, "dollars", dataDir), /not a currency code/);
+  });
+});
