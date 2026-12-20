@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
+
+// Keep every test away from the real ~/.token-saver.
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "token-saver-test-")));
+process.env.TOKEN_SAVER_HOME = join(scratch, "data");
+
+const { chunk, outline, tokenize } = await import("../src/text.mjs");
+const { Store } = await import("../src/store.mjs");
+const { Tools, LIMITS } = await import("../src/tools.mjs");
+const { decide, normalize } = await import("../src/hook.mjs");
+const { CLI_FILE, startClient } = await import("../src/client.mjs");
+const { install, nodeCommand, remove, targets } = await import("../src/setup.mjs");
+
+const { rmSync } = await import("node:fs");
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+function newProject(name) {
+  const dir = join(scratch, name);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+describe("text", () => {
+  test("tokenize splits identifiers and pairs up CJK characters", () => {
+    const tokens = tokenize("promotionTelemetry user_id 试用会员");
+    for (const expected of ["promotiontelemetry", "promotion", "telemetry", "userid", "user", "id", "试用", "用会", "会员"]) {
+      assert.ok(tokens.includes(expected), `missing ${expected}`);
+    }
+  });
+
+  test("chunk keeps every line and its line number", () => {
+    const text = Array.from({ length: 500 }, (_, i) => `line ${i + 1} ${"x".repeat(i % 40)}`).join("\n");
+    const chunks = chunk(text, 400);
+    assert.ok(chunks.length > 10);
+    assert.equal(chunks.map((c) => c.text).join("\n"), text);
+    for (const c of chunks) assert.equal(c.text.split("\n")[0].split(" ")[1], String(c.startLine));
+  });
+
+  test("outline lists declarations, not ordinary assignments", () => {
+    const code = [
+      "class FireflyState {",
+      "    var speedX = (Random.nextFloat() - 0.5f) * 0.001f",
+      "    fun update() {}",
+      "}",
+      "const add = (a, b) => a + b;",
+      "let total = (1 + 2) * 3;",
+    ].join("\n");
+    assert.deepEqual(outline(code).entries.map((e) => e.line), [1, 3, 5]);
+  });
+});
+
+describe("store", () => {
+  test("a Chinese query finds the one chunk that is about it", () => {
+    const store = new Store(":memory:");
+    const filler = Array.from({ length: 300 }, (_, i) => `## 小节 ${i}\n推送配置与渠道统计说明，第 ${i} 条记录。`).join("\n");
+    store.addSource("docs", `${filler}\n## 试用会员\n新用户注册后自动发放三天试用会员。\n${filler}`);
+    const { hits } = store.search("试用会员怎么发放", { limit: 1 });
+    assert.match(hits[0].text, /自动发放三天试用会员/);
+    store.close();
+  });
+
+  test("storing under the same label replaces the old content", () => {
+    const store = new Store(":memory:");
+    store.addSource("run:build", "error: missing semicolon in parser.ts");
+    store.addSource("run:build", "build succeeded");
+    assert.equal(store.search("semicolon").hits.length, 0);
+    assert.equal(store.sourceCount(), 1);
+    store.close();
+  });
+});
+
+describe("tools", () => {
+  const dir = newProject("tools");
+  const tools = new Tools({ projectDir: dir, store: new Store(":memory:"), session: "s1" });
+
+  test("short command output comes back byte for byte", async () => {
+    const reply = await tools.run({ code: "printf 'a\\nb\\n'" });
+    assert.equal(reply.text, "a\nb\n");
+  });
+
+  test("a failing command reports its exit code", async () => {
+    const reply = await tools.run({ code: "echo oops; exit 3" });
+    assert.equal(reply.text, "oops\n[exit 3]");
+  });
+
+  test("long output is cut down, the part matching the intent survives, and it stays searchable", async () => {
+    const code = "for i in $(seq 1 4000); do echo \"row $i status ok payload ........................\"; done; echo 'row 4001 FATAL 数据库连接超时 retry budget exhausted'; for i in $(seq 4002 6000); do echo \"row $i status ok payload ........................\"; done";
+    const reply = await tools.run({ code, intent: "数据库连接超时 FATAL" });
+    assert.ok(Buffer.byteLength(reply.text) < LIMITS.runPassThroughBytes, `reply is ${Buffer.byteLength(reply.text)} B`);
+    assert.match(reply.text, /row 4001 FATAL 数据库连接超时/);
+
+    const again = await tools.search({ queries: ["retry budget exhausted"] });
+    assert.match(again.text, /row 4001 FATAL/);
+  });
+
+  test("long output without an intent returns head and tail", async () => {
+    const reply = await tools.run({ code: "seq 1 5000" });
+    assert.match(reply.text, /^\[token-saver\]/);
+    assert.match(reply.text, /\n1\n2\n/);
+    assert.match(reply.text, /lines omitted/);
+    assert.match(reply.text, /\n5000\n?$/);
+  });
+
+  test("ts_read: small file whole, large file as outline, range exact, query finds the section", async () => {
+    writeFileSync(join(dir, "small.txt"), "hello\nworld\n");
+    assert.equal((await tools.read({ path: "small.txt" })).text, "hello\nworld\n");
+
+    const body = Array.from({ length: 40 }, (_, i) => `    val item${i} = compute(${i})`).join("\n");
+    const source = Array.from({ length: 30 }, (_, i) => `fun screen${i}() {\n${body}\n}`).join("\n\n");
+    const special = `${source}\n\nfun refundOrder() {\n    // 退款时回滚会员权益\n    rollbackEntitlement()\n}\n`;
+    writeFileSync(join(dir, "Big.kt"), special);
+    const lines = special.split("\n");
+
+    const outlineReply = await tools.read({ path: "Big.kt" });
+    assert.ok(Buffer.byteLength(outlineReply.text) < Buffer.byteLength(special) / 10);
+    const refundLine = lines.indexOf("fun refundOrder() {") + 1;
+    assert.match(outlineReply.text, new RegExp(`\\n${refundLine}: fun refundOrder\\(\\) \\{`));
+
+    const range = await tools.read({ path: "Big.kt", start_line: refundLine, end_line: refundLine + 2 });
+    assert.equal(range.text.split("\n").slice(1).join("\n"), lines.slice(refundLine - 1, refundLine + 2).join("\n"));
+
+    const found = await tools.read({ path: "Big.kt", query: "退款 回滚 会员权益" });
+    assert.match(found.text, /rollbackEntitlement/);
+  });
+});
+
+describe("hook", () => {
+  const dir = newProject("hook");
+  const big = join(dir, "big.log");
+  const small = join(dir, "small.log");
+  writeFileSync(big, "x".repeat(100_000));
+  writeFileSync(small, "x".repeat(100));
+  const vscode = (tool_name, tool_input) => decide(normalize({ tool_name, tool_input, cwd: dir }));
+
+  test("refuses a whole-file read of a large file, in both hosts' payload shapes", () => {
+    assert.match(vscode("read_file", { filePath: big }), /ts_read/);
+    const cli = normalize({ toolName: "view", toolArgs: JSON.stringify({ path: "big.log" }), cwd: dir });
+    assert.match(decide(cli), /ts_read/);
+  });
+
+  test("lets ranged reads, small files and its own tools through", () => {
+    assert.equal(vscode("view", { path: big, view_range: [1, 50] }), undefined);
+    assert.equal(vscode("read_file", { filePath: small }), undefined);
+    assert.equal(vscode("token-saver-ts_read", { path: big }), undefined);
+  });
+
+  test("refuses a bare cat of a large file but not a filtered one", () => {
+    assert.match(vscode("bash", { command: `cat ${big}` }), /ts_run/);
+    assert.equal(vscode("bash", { command: `cat ${big} | grep -c x` }), undefined);
+    assert.equal(vscode("bash", { command: "git status --short" }), undefined);
+  });
+
+  test("the command prints a deny decision both hosts can read", () => {
+    const run = spawnSync(process.execPath, [CLI_FILE, "hook", "PreToolUse"], {
+      input: JSON.stringify({ toolName: "view", toolArgs: JSON.stringify({ path: big }) }),
+      encoding: "utf8",
+    });
+    const answer = JSON.parse(run.stdout);
+    assert.equal(answer.permissionDecision, "deny");
+    assert.equal(answer.hookSpecificOutput.permissionDecision, "deny");
+  });
+});
+
+describe("server", () => {
+  const project = newProject("server-project");
+  const other = newProject("server-other");
+
+  async function pwdSeenBy(options) {
+    const client = startClient(options);
+    try {
+      await client.initialize();
+      return (await client.call("ts_run", { code: "pwd" })).text.trim();
+    } finally {
+      client.close();
+    }
+  }
+
+  test("lists four tools", async () => {
+    const client = startClient({ cwd: project });
+    try {
+      const info = await client.initialize();
+      assert.equal(info.serverInfo.name, "token-saver");
+      const list = await client.request("tools/list", {});
+      assert.deepEqual(list.result.tools.map((t) => t.name), ["ts_run", "ts_read", "ts_search", "ts_stats"]);
+    } finally {
+      client.close();
+    }
+  });
+
+  test("uses the working directory when the host offers no roots", async () => {
+    assert.equal(await pwdSeenBy({ cwd: project }), project);
+  });
+
+  test("an unexpanded ${workspaceFolder} argument is ignored", async () => {
+    assert.equal(await pwdSeenBy({ cwd: project, args: ["--workspace-folder", "${workspaceFolder}"] }), project);
+  });
+
+  test("prefers the client's roots over the working directory", async () => {
+    assert.equal(await pwdSeenBy({ cwd: project, roots: [other] }), other);
+  });
+});
+
+describe("setup", () => {
+  const home = join(scratch, "home");
+  const options = { home, platform: "linux", env: {}, dataDir: join(scratch, "setup-data") };
+  const mcpFile = join(home, ".config", "Code", "User", "mcp.json");
+  mkdirSync(join(home, ".config", "Code", "User"), { recursive: true });
+  const existing = { servers: { other: { command: "other-server" } }, inputs: [] };
+
+  test("adds its entry next to existing servers, is idempotent, and remove puts things back", () => {
+    writeFileSync(mcpFile, JSON.stringify(existing));
+    install(options);
+    const config = JSON.parse(readFileSync(mcpFile, "utf8"));
+    assert.deepEqual(config.servers.other, existing.servers.other);
+    assert.deepEqual(config.servers["token-saver"].args, [CLI_FILE, "server"]);
+    const t = targets(options);
+    for (const file of [...t.hookFiles, t.instructionsFile]) assert.ok(existsSync(file), file);
+
+    assert.ok(install(options).every((line) => line.startsWith("unchanged")));
+
+    remove(options);
+    assert.deepEqual(JSON.parse(readFileSync(mcpFile, "utf8")), existing);
+    for (const file of [...t.hookFiles, t.instructionsFile]) assert.ok(!existsSync(file), file);
+  });
+
+  test("prefers a stable link to Node on PATH over the versioned install path", () => {
+    const bin = join(scratch, "stable-bin");
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(process.execPath, join(bin, "node"));
+    assert.equal(nodeCommand({ PATH: `${join(scratch, "nowhere")}:${bin}` }), join(bin, "node"));
+    assert.equal(nodeCommand({ PATH: join(scratch, "nowhere") }), process.execPath);
+  });
+
+  test("leaves an mcp.json with comments untouched", () => {
+    const withComments = '{\n  // my servers\n  "servers": {}\n}\n';
+    writeFileSync(mcpFile, withComments);
+    assert.throws(() => install(options), /not plain JSON/);
+    assert.equal(readFileSync(mcpFile, "utf8"), withComments);
+  });
+});

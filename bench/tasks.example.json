@@ -1,0 +1,22 @@
+[
+  {
+    "id": "log",
+    "raw": "git log --stat -40",
+    "calls": [["ts_run", { "code": "git log --stat -40", "intent": "fix bug error" }]]
+  },
+  {
+    "id": "diff",
+    "raw": "git log -p -5",
+    "calls": [["ts_run", { "code": "git log -5 --format='%h %s' --shortstat" }]]
+  },
+  {
+    "id": "files",
+    "raw": "git ls-files",
+    "calls": [["ts_run", { "code": "git ls-files | awk -F. '{n[$NF]++} END{for(e in n) print n[e], e}' | sort -rn | head -15" }]]
+  },
+  {
+    "id": "small",
+    "raw": "git status --short; git log --oneline -5",
+    "calls": [["ts_run", { "code": "git status --short; git log --oneline -5" }]]
+  }
+]

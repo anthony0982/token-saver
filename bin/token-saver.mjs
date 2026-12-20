@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+// token-saver command line. Each command loads only what it needs, so the hook stays fast.
+
+const [command, ...rest] = process.argv.slice(2);
+
+const HELP = `token-saver <command>
+
+  setup            Register the MCP server, the hook and the instructions for VS Code (user level)
+  setup --remove   Undo setup (stored data in ~/.token-saver is kept)
+  doctor           Check the install, and report whether VS Code has actually used it
+  stats            Show the bytes kept out of context for the project in the current directory
+  server           Run the MCP server on stdio (VS Code starts this)
+  hook <event>     Handle one hook call: JSON on stdin (VS Code starts this)
+`;
+
+switch (command) {
+  case "server": {
+    const { serve } = await import("../src/server.mjs");
+    serve({ argv: rest });
+    break;
+  }
+  case "hook": {
+    const { runHook } = await import("../src/hook.mjs");
+    runHook(rest[0]);
+    break;
+  }
+  case "setup": {
+    const { install, remove } = await import("../src/setup.mjs");
+    try {
+      const done = rest.includes("--remove") ? remove() : install();
+      console.log(done.length ? done.join("\n") : "nothing to do");
+      if (!rest.includes("--remove")) console.log("\nRestart VS Code (or start a new chat), then run: token-saver doctor");
+    } catch (err) {
+      console.error(err.message);
+      process.exitCode = 1;
+    }
+    break;
+  }
+  case "doctor": {
+    const { doctor } = await import("../src/setup.mjs");
+    const { checks, ok } = await doctor();
+    for (const c of checks) console.log(`${c.status.padEnd(5)} ${c.name.padEnd(26)} ${c.detail}`);
+    process.exitCode = ok ? 0 : 1;
+    break;
+  }
+  case "stats": {
+    const { projectDbFile, resolveProject } = await import("../src/paths.mjs");
+    const { Store } = await import("../src/store.mjs");
+    const { Tools } = await import("../src/tools.mjs");
+    const project = resolveProject({ argv: rest });
+    const tools = new Tools({ projectDir: project.dir, store: new Store(projectDbFile(project.dir)), session: "cli" });
+    console.log((await tools.stats()).text);
+    break;
+  }
+  default:
+    console.log(HELP);
+    process.exitCode = command && command !== "help" && command !== "--help" && command !== "-h" ? 2 : 0;
+}

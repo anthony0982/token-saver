@@ -1,0 +1,19 @@
+{
+  "name": "token-saver",
+  "version": "0.1.0",
+  "description": "Keeps large tool output out of your VS Code AI agent's context: run, read and search through a local index instead of dumping raw output.",
+  "type": "module",
+  "bin": {
+    "token-saver": "bin/token-saver.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anthony0982/token-saver.git"
+  }
+}
