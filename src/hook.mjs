@@ -43,12 +43,20 @@ function sizeOf(path, cwd) {
   }
 }
 
-/** The files a bare `cat a b` would print; undefined for anything piped, redirected or more complex. */
-function plainCatTargets(command) {
-  const match = /^\s*cat\s+([^|&;<>`$()]+)$/.exec(command);
+const shellWords = (text) => [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+
+/**
+ * The files a bare `cat a b` would print, and the directory it runs in; agents often write
+ * it as `cd <dir> && cat a b`. Undefined for anything piped, redirected or more complex.
+ */
+function plainCatTargets(command, cwd) {
+  const match = /^\s*(?:cd\s+([^|&;<>`$()]+?)\s*(?:&&|;)\s*)?cat\s+([^|&;<>`$()]+)$/.exec(command);
   if (!match) return undefined;
-  const words = [...match[1].matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
-  return words.filter((w) => !w.startsWith("-"));
+  const [dir] = match[1] ? shellWords(match[1]) : [];
+  return {
+    cwd: dir ? (isAbsolute(dir) ? dir : join(cwd, dir)) : cwd,
+    files: shellWords(match[2]).filter((w) => !w.startsWith("-")),
+  };
 }
 
 /** Returns the reason to refuse the call, or undefined to let it through. */
@@ -74,9 +82,9 @@ export function decide({ tool, args, cwd }, limit = READ_LIMIT_BYTES) {
   if (SHELL_TOOL.test(tool)) {
     const command = args.command ?? args.cmd ?? args.script;
     if (typeof command !== "string") return undefined;
-    const targets = plainCatTargets(command);
+    const targets = plainCatTargets(command, cwd);
     if (!targets) return undefined;
-    const size = targets.reduce((sum, path) => sum + sizeOf(path, cwd), 0);
+    const size = targets.files.reduce((sum, path) => sum + sizeOf(path, targets.cwd), 0);
     if (size <= limit) return undefined;
     return (
       `token-saver: this would print ${formatBytes(size)} into the context. ` +

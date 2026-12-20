@@ -151,6 +151,8 @@ describe("hook", () => {
 
   test("refuses a bare cat of a large file but not a filtered one", () => {
     assert.match(vscode("bash", { command: `cat ${big}` }), /ts_run/);
+    assert.match(vscode("bash", { command: `cd ${dir} && cat big.log` }), /ts_run/);
+    assert.equal(vscode("bash", { command: `cd ${dir} && cat small.log` }), undefined);
     assert.equal(vscode("bash", { command: `cat ${big} | grep -c x` }), undefined);
     assert.equal(vscode("bash", { command: "git status --short" }), undefined);
   });
