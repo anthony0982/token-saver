@@ -8,7 +8,8 @@ import { byteLength, formatBytes, headTail, outline, snippet } from "./text.mjs"
 
 export const LIMITS = {
   runPassThroughBytes: 4096,
-  readPassThroughBytes: 8192,
+  // Same size the hook lets a native read through whole: below it, an outline only adds a round trip.
+  readPassThroughBytes: 16 * 1024,
   rangeMaxLines: 400,
   matchesPerReply: 4,
   searchReplyChars: 3600,
