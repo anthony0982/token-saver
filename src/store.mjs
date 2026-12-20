@@ -151,12 +151,15 @@ export function openProjectStore(projectDir) {
   return store;
 }
 
+/** A read-only connection, safe to use next to the process that is writing to the file. */
+export const openReadOnly = (file) => new DatabaseSync(file, { readOnly: true });
+
 /**
  * Totals of one store file, for the report. Opens it read-only, so it can run next to the
  * servers that are writing to it. Returns undefined for a file that is not a token-saver store.
  */
 export function summarizeStore(file, days = 14) {
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = openReadOnly(file);
   try {
     db.exec("PRAGMA busy_timeout = 2000");
     const hasTable = (name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;

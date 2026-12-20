@@ -8,6 +8,7 @@ import { after, describe, test } from "node:test";
 // Keep every test away from the real ~/.token-saver.
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "token-saver-test-")));
 process.env.TOKEN_SAVER_HOME = join(scratch, "data");
+process.env.TOKEN_SAVER_COPILOT_DB = join(scratch, "no-copilot.db"); // never read the real usage log
 
 const { chunk, outline, tokenize } = await import("../src/text.mjs");
 const { Store } = await import("../src/store.mjs");
@@ -344,5 +345,51 @@ describe("report money", () => {
     assert.equal(report.total.savedCost, 12.5);
     assert.equal(report.projects[0].today.savedCost, 12.5);
     assert.throws(() => writePrice(1, "dollars", dataDir), /not a currency code/);
+  });
+});
+
+describe("conversation cost", () => {
+  const file = join(scratch, "copilot-usage.db");
+  const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const details = JSON.stringify([
+    { batchSize: 1_000_000, costPerBatch: 20e9, tokenType: "cache_read" },
+    { batchSize: 1_000_000, costPerBatch: 1000e9, tokenType: "cache_write" },
+  ]);
+
+  test("reports the size of each conversation and what re-reading and rewriting it costs", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(file);
+    db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);
+             CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY, session_id TEXT, model TEXT, input_tokens INTEGER,
+               cache_read_tokens INTEGER, cache_write_tokens INTEGER, total_nano_aiu INTEGER, initiator TEXT,
+               token_details_json TEXT, created_at TEXT)`);
+    db.prepare("INSERT INTO sessions VALUES (?, ?)").run("aaaaaaaa-long", "/work/shop-api");
+    db.prepare("INSERT INTO sessions VALUES (?, ?)").run("bbbbbbbb-short", "/work/site");
+    const add = db.prepare("INSERT INTO assistant_usage_events (session_id, model, input_tokens, cache_read_tokens, cache_write_tokens, total_nano_aiu, initiator, token_details_json, created_at) VALUES (?, 'm', ?, ?, ?, ?, ?, ?, ?)");
+    add.run("aaaaaaaa-long", 300_000, 0, 300_000, 300e9, "agent", details, iso(60 * 30)); // older than the window
+    add.run("aaaaaaaa-long", 480_000, 0, 480_000, 480e9, "user", details, iso(60)); // rewrote the conversation
+    add.run("aaaaaaaa-long", 500_000, 499_000, 1_000, 11e9, "agent", details, iso(50));
+    add.run("bbbbbbbb-short", 40_000, 39_000, 1_000, 2e9, "agent", details, iso(10));
+    add.run("bbbbbbbb-short", 41_000, 41_000, 0, 5e9, "compaction", details, iso(5));
+    db.close();
+
+    const { readConversations } = await import("../src/copilot.mjs");
+    const [long, short] = readConversations(file).conversations;
+    assert.deepEqual(
+      { name: long.name, contextTokens: long.contextTokens, long: long.long, requests: long.requests, rewrites: long.rewrites },
+      { name: "shop-api", contextTokens: 500_000, long: true, requests: 2, rewrites: 1 },
+    );
+    assert.equal(long.rereadCost, 0.1); // 500K tokens at 20 credits per million, 1 credit = $0.01
+    assert.equal(long.rewriteCost, 5);
+    assert.equal(long.spent, 4.91);
+    assert.equal(long.rewriteSpent, 4.8);
+    assert.deepEqual([short.contextTokens, short.long, short.compactedSince], [40_000, false, true]);
+  });
+
+  test("a missing or unexpected usage log gives null instead of failing", async () => {
+    const { readConversations } = await import("../src/copilot.mjs");
+    assert.equal(readConversations(join(scratch, "absent.db")), null);
+    writeFileSync(join(scratch, "not-a-db.db"), "hello");
+    assert.equal(readConversations(join(scratch, "not-a-db.db")), null);
   });
 });

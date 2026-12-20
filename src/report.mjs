@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { readPrice } from "./config.mjs";
+import { readConversations } from "./copilot.mjs";
 import { dataRoot } from "./paths.mjs";
 import { summarizeStore } from "./store.mjs";
 import { BYTES_PER_TOKEN } from "./text.mjs";
@@ -88,6 +89,7 @@ export function collect(dataDir = dataRoot()) {
     daily: lastDays(DAYS).map((day) => ({ day, ...measure(byDay.get(day) ?? NOTHING, price) })),
     projects,
     unreadable,
+    copilot: readConversations(),
   };
 }
 

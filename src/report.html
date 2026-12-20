@@ -63,6 +63,8 @@
   .note { font-size: 12px; color: var(--muted); margin: 0; }
   .note + .note { margin-top: 4px; }
   .warn { color: var(--warn); }
+  .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--warn); border-radius: 999px; font-size: 11px; color: var(--warn); }
+  #copilotNote { margin-top: 14px; }
   /* Six columns need about 800px. Below that each project becomes a card with labelled values. */
   @media (max-width: 820px) {
     .kpis { grid-template-columns: repeat(2, 1fr); }
@@ -105,6 +107,17 @@
       </table>
     </div>
     <div class="empty" id="empty" hidden>还没有记录。在 VS Code 里让 agent 用一次 ts_run 或 ts_read，这里就会出现数据。</div>
+  </section>
+
+  <section class="panel" id="copilotPanel" hidden>
+    <h2 id="copilotTitle"></h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>对话</th><th>当前上下文</th><th>每次请求重读</th><th>停顿后重建一次</th><th>花费</th><th>其中重建</th></tr></thead>
+        <tbody id="copilotRows"></tbody>
+      </table>
+    </div>
+    <p class="note" id="copilotNote"></p>
   </section>
 
   <p class="note" id="notePrice"></p>
@@ -216,9 +229,43 @@ function render(d) {
   $("notePrice").textContent = d.price
     ? "金额 = 省下的 token × 单价（每百万 token " + money(d.price.perMillionTokens, d.price.currency) + "）。每个 token 只算一次，不含它留在上下文里之后每轮对话重复计费的部分。"
     : "还没有设置单价，所以不显示金额。用 token-saver price 设置每百万 token 的价格后，这里会自动更新。";
+  renderCopilot(d.copilot);
   $("noteEstimate").textContent = "token 数按每 " + d.bytesPerToken + " 字节 1 个 token 估算，实际比例随模型和内容变化。";
   $("noteUnreadable").hidden = !d.unreadable;
   $("noteUnreadable").textContent = d.unreadable ? "有 " + d.unreadable + " 个项目库读取失败，未计入。" : "";
+}
+
+// What conversations cost, from Copilot's own usage log: this is money token-saver does not reduce.
+function renderCopilot(c) {
+  const rows = c ? c.conversations : [];
+  $("copilotPanel").hidden = rows.length === 0;
+  if (!rows.length) return;
+  const usd = (x) => (x === null ? "–" : money(x, "USD"));
+  $("copilotTitle").textContent = "对话上下文（最近 " + c.hours + " 小时，来自 Copilot 的用量记录）";
+  $("copilotRows").replaceChildren(...rows.map((x) => {
+    const tr = el("tr");
+    const who = el("td", "project");
+    who.append(
+      el("div", "name", x.name ?? "未知项目"),
+      el("div", "path", x.model + " · 会话 " + x.id + (x.lastAt ? " · " + ago(x.lastAt) : "")),
+    );
+    const size = el("span", x.long ? "tokens warn" : "tokens", whole.format(x.contextTokens) + " token");
+    const sizeCell = cell("当前上下文", size);
+    if (x.compactedSince) sizeCell.append(el("div", "small", "之后已压缩，下次请求后更新"));
+    else if (x.long) sizeCell.append(el("span", "badge", "过长"));
+    tr.append(
+      who,
+      sizeCell,
+      cell("每次请求重读", usd(x.rereadCost)),
+      cell("停顿后重建一次", usd(x.rewriteCost)),
+      cell("花费", el("div", "", usd(x.spent)), el("div", "small", x.requests + " 次请求")),
+      x.rewrites ? cell("其中重建", el("div", "warn", usd(x.rewriteSpent)), el("div", "small", x.rewrites + " 次")) : cell("其中重建", "–"),
+    );
+    return tr;
+  }));
+  $("copilotNote").textContent =
+    "每次请求都会重读整段对话；停顿超过提示缓存的寿命后，下一次请求要把整段对话重新写入缓存。两项都按对话大小计费，token-saver 压缩工具输出并不能减少它们。" +
+    "超过 " + whole.format(c.longContextTokens) + " token 的对话标为“过长”：在该会话里运行 /compact，或新开一个会话。";
 }
 
 function setStatus(state, text) {
