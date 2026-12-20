@@ -2,6 +2,7 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { projectDbFile } from "./paths.mjs";
 import { chunk, tokenize, byteLength } from "./text.mjs";
 
 // node:sqlite prints an ExperimentalWarning on load in some Node versions; keep stderr quiet.
@@ -35,12 +36,17 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY, ts INTEGER, session TEXT, tool TEXT, raw_bytes INTEGER, sent_bytes INTEGER
       );
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
     `);
     this.#dropOlderThan(Date.now() - KEEP_DAYS * 24 * 3600 * 1000);
   }
 
   close() {
     this.db.close();
+  }
+
+  setMeta(key, value) {
+    this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
   }
 
   getSource(label) {
@@ -135,5 +141,38 @@ export class Store {
   #dropOlderThan(cutoff) {
     const old = this.db.prepare("SELECT id FROM sources WHERE created_at < ?").all(cutoff);
     for (const { id } of old) this.#deleteSource(id);
+  }
+}
+
+/** The store of a project. Records the project's path in it: the folder name is only a hash. */
+export function openProjectStore(projectDir) {
+  const store = new Store(projectDbFile(projectDir));
+  store.setMeta("project", projectDir);
+  return store;
+}
+
+/**
+ * Totals of one store file, for the report. Opens it read-only, so it can run next to the
+ * servers that are writing to it. Returns undefined for a file that is not a token-saver store.
+ */
+export function summarizeStore(file, days = 14) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 2000");
+    const hasTable = (name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    if (!hasTable("events")) return undefined;
+    const sums = "COUNT(*) AS calls, COALESCE(SUM(raw_bytes), 0) AS raw, COALESCE(SUM(sent_bytes), 0) AS sent";
+    const localDay = "date(ts / 1000, 'unixepoch', 'localtime')";
+    return {
+      project: hasTable("meta") ? db.prepare("SELECT value FROM meta WHERE key = 'project'").get()?.value : undefined,
+      all: db.prepare(`SELECT ${sums}, MAX(ts) AS lastAt FROM events`).get(),
+      today: db.prepare(`SELECT ${sums} FROM events WHERE ${localDay} = date('now', 'localtime')`).get(),
+      tools: db.prepare(`SELECT tool, ${sums} FROM events GROUP BY tool ORDER BY raw DESC`).all(),
+      daily: db
+        .prepare(`SELECT ${localDay} AS day, ${sums} FROM events WHERE ts >= ? GROUP BY day ORDER BY day`)
+        .all(Date.now() - days * 24 * 3600 * 1000),
+    };
+  } finally {
+    db.close();
   }
 }

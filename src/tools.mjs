@@ -4,7 +4,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { runCode, DEFAULT_TIMEOUT_MS } from "./sandbox.mjs";
-import { byteLength, formatBytes, headTail, outline, snippet } from "./text.mjs";
+import { BYTES_PER_TOKEN, byteLength, formatBytes, headTail, outline, snippet } from "./text.mjs";
 
 export const LIMITS = {
   runPassThroughBytes: 4096,
@@ -180,13 +180,13 @@ export class Tools {
     const allRows = this.store.stats();
     const all = line("all time:     ", allRows);
     const perTool = allRows.map((r) => line(`  ${r.tool.padEnd(10)}`, [r]).text);
-    const tokens = Math.round((all.raw - all.sent) / 4);
+    const tokens = Math.round((all.raw - all.sent) / BYTES_PER_TOKEN);
     const text = [
       `token-saver · ${this.projectDir}`,
       session.text,
       all.text,
       ...perTool,
-      `about ${tokens.toLocaleString("en-US")} tokens kept out (estimate: 4 bytes per token)`,
+      `about ${tokens.toLocaleString("en-US")} tokens kept out (estimate: ${BYTES_PER_TOKEN} bytes per token)`,
       `stored sources: ${this.store.sourceCount()}`,
     ].join("\n");
     return { text };

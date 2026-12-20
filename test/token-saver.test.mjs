@@ -245,3 +245,83 @@ describe("setup", () => {
     assert.equal(readFileSync(mcpFile, "utf8"), withComments);
   });
 });
+
+describe("report", () => {
+  const dataDir = join(scratch, "report-data");
+  const storeFile = (id) => join(dataDir, "projects", id, "store.db");
+
+  const big = new Store(storeFile("aaaa"));
+  big.setMeta("project", "/work/shop-api");
+  big.recordEvent("s", "ts_run", 100_000, 2_000);
+  big.recordEvent("s", "ts_read", 40_000, 4_000);
+  big.close();
+  const unnamed = new Store(storeFile("bbbb")); // written before paths were recorded
+  unnamed.recordEvent("s", "ts_run", 10_000, 1_000);
+  new Store(storeFile("cccc")).close(); // never used
+
+  test("adds up each project and all of them, largest saving first", async () => {
+    const { collect } = await import("../src/report.mjs");
+    const report = collect(dataDir);
+    assert.deepEqual(report.projects.map((p) => [p.name, p.path, p.savedTokens]), [
+      ["shop-api", "/work/shop-api", 33_500],
+      [null, null, 2_250],
+    ]);
+    assert.equal(report.projects[0].keptOut, 134 / 140);
+    assert.deepEqual(report.projects[0].tools.map((t) => [t.tool, t.calls]), [["ts_run", 1], ["ts_read", 1]]);
+    assert.equal(report.total.savedTokens, 35_750);
+    assert.equal(report.today.calls, 3);
+    assert.equal(report.daily.length, 14);
+    assert.equal(report.daily.at(-1).savedTokens, 35_750);
+  });
+
+  test("serves the page and pushes a new total when a call is recorded", async () => {
+    const { startReport } = await import("../src/report.mjs");
+    const report = await startReport({ port: 0, dataDir, intervalMs: 30 });
+    try {
+      const page = await fetch(report.url);
+      assert.match(page.headers.get("content-type"), /text\/html/);
+      assert.match(await page.text(), /EventSource\("\/api\/stream"\)/);
+
+      const stream = await fetch(`${report.url}api/stream`);
+      const reader = stream.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      const nextTotal = async () => {
+        for (;;) {
+          const match = /data: (\{.*\})\n\n/.exec(text);
+          if (match) {
+            text = text.slice(match.index + match[0].length);
+            return JSON.parse(match[1]).total.savedTokens;
+          }
+          text += decoder.decode((await reader.read()).value, { stream: true });
+        }
+      };
+      assert.equal(await nextTotal(), 35_750);
+      unnamed.recordEvent("s", "ts_run", 8_000, 0);
+      assert.equal(await nextTotal(), 37_750);
+      await reader.cancel();
+    } finally {
+      report.close();
+      unnamed.close();
+    }
+  });
+
+  test("refuses requests that did not come in through localhost", async () => {
+    const { startReport } = await import("../src/report.mjs");
+    const { request } = await import("node:http");
+    const report = await startReport({ port: 0, dataDir });
+    try {
+      const status = await new Promise((resolve, reject) => {
+        const req = request(`${report.url}api/summary`, { headers: { host: "evil.example" } }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(status, 403);
+    } finally {
+      report.close();
+    }
+  });
+});

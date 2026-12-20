@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>token-saver 报告</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f8; --panel: #ffffff; --text: #171a1f; --muted: #667085; --line: #e3e6eb;
+    --accent: #0b8f63; --track: #e6e9ee; --warn: #b54708;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #181b21; --text: #e9ebef; --muted: #98a2b3; --line: #2a2f38;
+      --accent: #36c891; --track: #2b313b; --warn: #f79009;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  h2 { font-size: 13px; margin: 0 0 14px; font-weight: 600; color: var(--muted); }
+  .status { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .status.live .dot { background: var(--accent); }
+  .status.down .dot { background: var(--warn); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+  .kpi .label { font-size: 12px; color: var(--muted); }
+  .kpi .value { font-size: 28px; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; }
+  .kpi.main .value { color: var(--accent); }
+  .kpi .sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .chart { display: flex; align-items: flex-end; gap: 6px; height: 150px; }
+  .col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+  .col .num { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .col .bar { width: 100%; max-width: 44px; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
+  .col.zero .bar { background: var(--track); }
+  .col .day { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .col.today .day { color: var(--text); font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: right; font-size: 12px; font-weight: 500; color: var(--muted); padding: 0 12px 8px; white-space: nowrap; }
+  td { text-align: right; padding: 12px; border-top: 1px solid var(--line); vertical-align: middle; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  th:last-child, td:last-child { padding-right: 0; }
+  td.project { white-space: normal; min-width: 150px; }
+  .name { font-weight: 600; }
+  .path, .tools { font-size: 12px; color: var(--muted); overflow-wrap: break-word; }
+  .saved { font-size: 16px; font-weight: 650; color: var(--accent); }
+  .small { font-size: 12px; color: var(--muted); }
+  .meter { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+  .track { width: 96px; height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); }
+  .empty { color: var(--muted); padding: 20px 0 6px; text-align: center; }
+  .note { font-size: 12px; color: var(--muted); margin: 0; }
+  .note + .note { margin-top: 4px; }
+  .warn { color: var(--warn); }
+  @media (max-width: 760px) {
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .track { display: none; }
+    th, td { padding-left: 8px; padding-right: 8px; }
+    .col .num { font-size: 10px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>token-saver 报告</h1>
+    <div class="status" id="status"><span class="dot"></span><span id="statusText">连接中…</span></div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi main"><div class="label">省下的 token（估算）</div><div class="value" id="kTokens">–</div><div class="sub" id="kTokensSub">&nbsp;</div></div>
+    <div class="kpi"><div class="label">挡在上下文之外</div><div class="value" id="kPct">–</div><div class="sub" id="kPctSub">&nbsp;</div></div>
+    <div class="kpi"><div class="label">调用次数</div><div class="value" id="kCalls">–</div><div class="sub" id="kCallsSub">&nbsp;</div></div>
+    <div class="kpi"><div class="label">项目数</div><div class="value" id="kProjects">–</div><div class="sub" id="kProjectsSub">&nbsp;</div></div>
+  </section>
+
+  <section class="panel">
+    <h2>每天省下的 token（最近 14 天，所有项目）</h2>
+    <div class="chart" id="chart"></div>
+  </section>
+
+  <section class="panel">
+    <h2>按项目</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>项目</th><th>省下的 token</th><th>挡掉比例</th><th>今天省下</th><th>最近活动</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="empty" hidden>还没有记录。在 VS Code 里让 agent 用一次 ts_run 或 ts_read，这里就会出现数据。</div>
+  </section>
+
+  <p class="note" id="noteEstimate"></p>
+  <p class="note">“原始”是不经 token-saver 时会进入上下文的字节数（整段命令输出、整个文件）。按行读取和检索不计入节省。</p>
+  <p class="note warn" id="noteUnreadable" hidden></p>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const whole = new Intl.NumberFormat("zh-CN");
+const compact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
+const percent = (x) => (x * 100).toFixed(1) + "%";
+
+function bytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(1) + " MB";
+}
+
+function ago(ts) {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 10) return "刚刚";
+  if (s < 60) return s + " 秒前";
+  if (s < 3600) return Math.floor(s / 60) + " 分钟前";
+  if (s < 86400) return Math.floor(s / 3600) + " 小时前";
+  return Math.floor(s / 86400) + " 天前";
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function cell(...children) {
+  const td = el("td");
+  td.append(...children);
+  return td;
+}
+
+let latest;
+
+function render(d) {
+  latest = d;
+  $("kTokens").textContent = whole.format(d.total.savedTokens);
+  $("kTokensSub").textContent = "今天 " + whole.format(d.today.savedTokens);
+  $("kPct").textContent = d.total.rawBytes ? percent(d.total.keptOut) : "–";
+  $("kPctSub").textContent = bytes(d.total.rawBytes) + " → " + bytes(d.total.sentBytes);
+  $("kCalls").textContent = whole.format(d.total.calls);
+  $("kCallsSub").textContent = "今天 " + whole.format(d.today.calls);
+  $("kProjects").textContent = whole.format(d.projects.length);
+  $("kProjectsSub").textContent = "今天活跃 " + d.projects.filter((p) => p.today.calls).length;
+
+  const peak = Math.max(1, ...d.daily.map((x) => x.savedTokens));
+  $("chart").replaceChildren(...d.daily.map((x, i) => {
+    const col = el("div", "col" + (x.savedTokens ? "" : " zero") + (i === d.daily.length - 1 ? " today" : ""));
+    col.title = x.day + "：省下 " + whole.format(x.savedTokens) + " token，" + x.calls + " 次调用";
+    const bar = el("div", "bar");
+    bar.style.height = x.savedTokens ? Math.max(2, (x.savedTokens / peak) * 100) + "%" : "2px";
+    col.append(el("div", "num", x.savedTokens ? compact.format(x.savedTokens) : ""), bar, el("div", "day", x.day.slice(5)));
+    return col;
+  }));
+
+  $("rows").replaceChildren(...d.projects.map((p) => {
+    const tr = el("tr");
+    const project = el("td", "project");
+    project.append(
+      el("div", "name", p.name ?? "未记录路径的项目"),
+      // Zero-width spaces let a long path wrap at a slash instead of mid-name.
+      el("div", "path", p.path ? p.path.replaceAll("/", "/\u200b") : "库 " + p.id + "；该项目下次使用后会显示路径"),
+      el("div", "tools", p.tools.map((t) => t.tool + " " + t.calls + " 次").join(" · ")),
+    );
+    const meter = el("div", "meter");
+    const track = el("div", "track");
+    const fill = el("div", "fill");
+    fill.style.width = Math.max(0, Math.min(100, p.keptOut * 100)) + "%";
+    track.append(fill);
+    meter.append(track, el("span", "", percent(p.keptOut)));
+    tr.append(
+      project,
+      cell(el("div", "saved", whole.format(p.savedTokens)), el("div", "small", bytes(p.rawBytes) + " → " + bytes(p.sentBytes))),
+      cell(meter),
+      cell(p.today.calls ? whole.format(p.today.savedTokens) : "–"),
+      cell(el("span", "small", ago(p.lastAt))),
+    );
+    return tr;
+  }));
+  $("empty").hidden = d.projects.length > 0;
+
+  $("noteEstimate").textContent = "token 数按每 " + d.bytesPerToken + " 字节 1 个 token 估算，实际比例随模型和内容变化。";
+  $("noteUnreadable").hidden = !d.unreadable;
+  $("noteUnreadable").textContent = d.unreadable ? "有 " + d.unreadable + " 个项目库读取失败，未计入。" : "";
+}
+
+function setStatus(state, text) {
+  $("status").className = "status " + state;
+  $("statusText").textContent = text;
+}
+
+const stream = new EventSource("/api/stream");
+stream.onopen = () => setStatus("live", "实时更新中");
+stream.onmessage = (event) => render(JSON.parse(event.data));
+stream.onerror = () => setStatus("down", "连接断开，正在重试…");
+// "3 分钟前" has to move even when no new data arrives.
+setInterval(() => latest && render(latest), 30000);
+</script>
+</body>
+</html>

@@ -98,6 +98,20 @@ token-saver setup   # 写入用户级配置
 node bench/bench.mjs bench/tasks.example.json --cwd <某个 git 仓库>
 ```
 
+## 报告
+
+```sh
+token-saver report            # http://localhost:4777/
+token-saver report --port 5000
+```
+
+一个本机网页，显示每个项目省下了多少 token：总量、今天的量、挡掉比例、各工具调用次数、最近 14 天的每日趋势。页面开着的时候每 2 秒读一次各项目的记录并推送变化，不用刷新。
+
+- 只监听 `127.0.0.1`，并拒绝 Host 不是 localhost 的请求。
+- token 数是估算：按每 4 字节 1 个 token 折算，实际比例随模型和内容变化。
+- “省下”的含义与 `ts_stats` 相同：原始输出（整段命令输出、整个文件）减去实际返回给模型的部分；按行读取和检索不计入。
+- 命令退出后页面即停止更新；需要常驻的话自行用 launchd / systemd 等托管。
+
 ## 覆盖范围和局限
 
 - **只对 agent 的工具调用起作用。** 行内补全、不调用工具的普通问答不经过它；它也压缩不了对话历史和系统提示词——VS Code 没有开放拦截模型请求本身的入口。

@@ -159,6 +159,9 @@ export function outline(text, maxEntries = 60) {
 
 export const byteLength = (s) => Buffer.byteLength(s, "utf8");
 
+/** Used wherever bytes are shown as tokens. An estimate: the real ratio depends on the model and the text. */
+export const BYTES_PER_TOKEN = 4;
+
 export function formatBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

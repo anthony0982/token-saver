@@ -9,6 +9,7 @@ const HELP = `token-saver <command>
   setup --remove   Undo setup (stored data in ~/.token-saver is kept)
   doctor           Check the install, and report whether VS Code has actually used it
   stats            Show the bytes kept out of context for the project in the current directory
+  report           Serve a live page with the tokens kept out, per project (--port N, default 4777)
   server           Run the MCP server on stdio (VS Code starts this)
   hook <event>     Handle one hook call: JSON on stdin (VS Code starts this)
 `;
@@ -44,12 +45,30 @@ switch (command) {
     break;
   }
   case "stats": {
-    const { projectDbFile, resolveProject } = await import("../src/paths.mjs");
-    const { Store } = await import("../src/store.mjs");
+    const { resolveProject } = await import("../src/paths.mjs");
+    const { openProjectStore } = await import("../src/store.mjs");
     const { Tools } = await import("../src/tools.mjs");
     const project = resolveProject({ argv: rest });
-    const tools = new Tools({ projectDir: project.dir, store: new Store(projectDbFile(project.dir)), session: "cli" });
+    const tools = new Tools({ projectDir: project.dir, store: openProjectStore(project.dir), session: "cli" });
     console.log((await tools.stats()).text);
+    break;
+  }
+  case "report": {
+    const { DEFAULT_PORT, startReport } = await import("../src/report.mjs");
+    const at = rest.indexOf("--port");
+    const port = at < 0 ? DEFAULT_PORT : Number(rest[at + 1]);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      console.error("--port needs a number between 0 and 65535");
+      process.exitCode = 2;
+      break;
+    }
+    try {
+      const report = await startReport({ port });
+      console.log(`token-saver report: ${report.url}\nUpdates live. Ctrl-C to stop.`);
+    } catch (err) {
+      console.error(err.code === "EADDRINUSE" ? `port ${port} is in use; try: token-saver report --port ${port + 1}` : err.message);
+      process.exitCode = 1;
+    }
     break;
   }
   default:

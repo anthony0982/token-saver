@@ -6,9 +6,9 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { GUIDANCE } from "./guidance.mjs";
-import { dataRoot, projectDbFile, resolveProject, workspaceArg } from "./paths.mjs";
+import { dataRoot, resolveProject, workspaceArg } from "./paths.mjs";
 import { LANGUAGES } from "./sandbox.mjs";
-import { Store } from "./store.mjs";
+import { openProjectStore } from "./store.mjs";
 import { Tools } from "./tools.mjs";
 
 const ROOTS_TIMEOUT_MS = 2000;
@@ -117,7 +117,7 @@ export function serve({ argv = process.argv.slice(2), cwd = process.cwd(), input
     const roots = !workspaceArg(argv) && clientCapabilities.roots ? await listRoots() : [];
     const project = resolveProject({ argv, roots, cwd });
     noteClient({ ...client, project: project.dir, projectSource: project.source });
-    return new Tools({ projectDir: project.dir, store: new Store(projectDbFile(project.dir)), session });
+    return new Tools({ projectDir: project.dir, store: openProjectStore(project.dir), session });
   }
 
   async function handle(message) {
