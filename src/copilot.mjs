@@ -31,6 +31,31 @@ function pricesOf(tokenDetailsJson) {
   return prices;
 }
 
+/** Estimate what compactions in this window saved, minus the cost of running them. */
+function compactionSavings(events) {
+  let baseline = 0;
+  let count = 0;
+  let avoidedNano = 0;
+  let costNano = 0;
+  for (const e of events) {
+    if (e.initiator === "compaction") {
+      baseline = Math.max(baseline, e.input_tokens);
+      costNano += e.total_nano_aiu;
+      count++;
+    } else if (baseline > e.input_tokens) {
+      const price = pricesOf(e.token_details_json);
+      const rate = e.cache_read_tokens === 0 ? price.cache_write || price.input : (price.cache_read ?? price.input);
+      if (rate !== undefined) avoidedNano += (baseline - e.input_tokens) * rate;
+    }
+  }
+  return {
+    count,
+    avoided: avoidedNano / NANO_CREDITS_PER_USD,
+    cost: costNano / NANO_CREDITS_PER_USD,
+    net: (avoidedNano - costNano) / NANO_CREDITS_PER_USD,
+  };
+}
+
 /** Conversations with requests in the last `hours`, largest context first; null if the log cannot be read. */
 export function readConversations(file = copilotUsageFile(), hours = 24) {
   if (!existsSync(file)) return null;
@@ -55,9 +80,22 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
     // A compaction request carries the size before compaction; the size after it is only known
     // once the next ordinary request is logged.
     const lastOrdinary = db.prepare(`${row} WHERE session_id = ? AND initiator IS NOT 'compaction' ORDER BY id DESC LIMIT 1`);
+    const sessionEvents = db.prepare(
+      `SELECT initiator, input_tokens, cache_read_tokens, total_nano_aiu, token_details_json
+         FROM assistant_usage_events
+        WHERE session_id = ? AND replace(substr(created_at, 1, 19), ' ', 'T') >= ?
+        ORDER BY id ASC`,
+    );
 
     const conversations = [];
+    const compaction = { count: 0, avoided: 0, cost: 0, net: 0 };
     for (const s of sessions) {
+      const saved = compactionSavings(sessionEvents.all(s.id, since));
+      compaction.count += saved.count;
+      compaction.avoided += saved.avoided;
+      compaction.cost += saved.cost;
+      compaction.net += saved.net;
+
       const last = lastOrdinary.get(s.id);
       if (!last) continue;
       const price = pricesOf(last.token_details_json);
@@ -81,10 +119,12 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
         spent: s.nano / NANO_CREDITS_PER_USD,
         rewrites: s.rewrites,
         rewriteSpent: s.rewriteNano / NANO_CREDITS_PER_USD,
+        compactions: saved.count,
+        compactionSaved: saved.count ? saved.net : null,
       });
     }
     conversations.sort((a, b) => b.contextTokens - a.contextTokens);
-    return { hours, longContextTokens: LONG_CONTEXT_TOKENS, conversations: conversations.slice(0, MAX_ROWS) };
+    return { hours, longContextTokens: LONG_CONTEXT_TOKENS, compaction, conversations: conversations.slice(0, MAX_ROWS) };
   } catch {
     return null;
   } finally {

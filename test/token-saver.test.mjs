@@ -386,6 +386,34 @@ describe("conversation cost", () => {
     assert.deepEqual([short.contextTokens, short.long, short.compactedSince], [40_000, false, true]);
   });
 
+  test("estimates net money saved by compactions minus the compaction call cost", async () => {
+    const compFile = join(scratch, "copilot-compaction.db");
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(compFile);
+    db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);
+             CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY, session_id TEXT, model TEXT, input_tokens INTEGER,
+               cache_read_tokens INTEGER, cache_write_tokens INTEGER, total_nano_aiu INTEGER, initiator TEXT,
+               token_details_json TEXT, created_at TEXT)`);
+    db.prepare("INSERT INTO sessions VALUES (?, ?)").run("cccccccc-comp", "/work/app");
+    const add = db.prepare("INSERT INTO assistant_usage_events (session_id, model, input_tokens, cache_read_tokens, cache_write_tokens, total_nano_aiu, initiator, token_details_json, created_at) VALUES (?, 'm', ?, ?, ?, ?, ?, ?, ?)");
+    // Compacted from 500K, costing $0.50 (50e9 nano-credits).
+    add.run("cccccccc-comp", 500_000, 490_000, 10_000, 50e9, "compaction", details, iso(30));
+    // Subsequent cache-hit request at 100K avoids 400K cache_read ($0.08).
+    add.run("cccccccc-comp", 100_000, 95_000, 5_000, 10e9, "agent", details, iso(20));
+    // Subsequent cache-miss rewrite at 100K avoids 400K cache_write ($4.00).
+    add.run("cccccccc-comp", 100_000, 0, 100_000, 100e9, "user", details, iso(5));
+    db.close();
+
+    const { readConversations } = await import("../src/copilot.mjs");
+    const report = readConversations(compFile);
+    assert.equal(report.compaction.count, 1);
+    assert.ok(Math.abs(report.compaction.avoided - 4.08) < 1e-9);
+    assert.ok(Math.abs(report.compaction.cost - 0.5) < 1e-9);
+    assert.ok(Math.abs(report.compaction.net - 3.58) < 1e-9);
+    assert.equal(report.conversations[0].compactions, 1);
+    assert.ok(Math.abs(report.conversations[0].compactionSaved - 3.58) < 1e-9);
+  });
+
   test("a missing or unexpected usage log gives null instead of failing", async () => {
     const { readConversations } = await import("../src/copilot.mjs");
     assert.equal(readConversations(join(scratch, "absent.db")), null);
