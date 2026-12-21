@@ -136,6 +136,20 @@ token-saver price            # 查看当前设置
 
 两项都按对话大小计费，和工具输出大小关系不大。超过 20 万 token 的对话会标为“过长”，处理办法是在该会话里运行 `/compact`，或新开一个会话。金额按 Copilot 记录的单价折算（1 AI credit = 0.01 美元）。读不到这份记录时，这一块不显示。
 
+## 按任务复杂度路由模型
+
+`token-saver setup` 同时会注册一个 `UserPromptSubmit` hook。每次提交消息前，本地规则（零延迟、不花 API 费用）会把任务分成三档并注入推荐模型：
+
+- `simple`（短查询、查状态、解释概念）→ `kimi-k3.1-pro`
+- `standard`（常规写代码、修 bug、加接口、写测试）→ `gemini-4-neon`
+- `complex`（架构设计、大型重构、并发/死锁/安全审计等高难排查）→ `claude-fable-5.2`
+
+行为说明：
+
+- **子代理（`task`）自动切换**：配合全局指令，agent 启动子代理时会自动传入该档位的 `model`。
+- **主对话模型提醒**：VS Code 的 `UserPromptSubmit` hook 没有开放直接修改当前主对话模型的接口，因此当主对话模型与任务档位明显不匹配时，agent 会给出一行切换提示。
+- 如需自定义三档模型，可在 `~/.token-saver/config.json` 里写入 `"models": { "simple": "...", "standard": "...", "complex": "..." }`。
+
 ## 覆盖范围和局限
 
 - **只对 agent 的工具调用起作用。** 行内补全、不调用工具的普通问答不经过它；它也压缩不了对话历史和系统提示词——VS Code 没有开放拦截模型请求本身的入口。

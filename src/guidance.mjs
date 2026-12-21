@@ -14,4 +14,9 @@ export const GUIDANCE =
   "(git log/diff/status, grep, find, ls, cat). Short results come back unchanged; long ones are stored and " +
   "trimmed, so you never have to guess the size first. Prefer code that prints only the answer, pass `intent` " +
   "when looking for something in long output, and use ts_search for follow-ups instead of running a command " +
-  "again. Keep the normal tools for edits and for commands that change things or run for minutes.";
+  "again. Keep the normal tools for edits and for commands that change things or run for minutes.\n\n" +
+  "Model routing: when `[token-saver model-router]` specifies a `recommended_model` for the current request, " +
+  "you MUST pass that model explicitly in the `model` parameter of any `task` subagent you launch for the request " +
+  "(unless the user explicitly asks for a different model). For a `simple` task on an expensive main-chat model, " +
+  "or a `complex` task on a lightweight main-chat model, add a brief one-line reminder suggesting the user switch " +
+  "the main chat to `recommended_model`.";

@@ -5,6 +5,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dataRoot } from "./paths.mjs";
+import { DEFAULT_MODELS } from "./router.mjs";
 
 const configFile = (dataDir) => join(dataDir, "config.json");
 
@@ -14,6 +15,17 @@ function readConfig(dataDir) {
   } catch {
     return {};
   }
+}
+
+/** Model mapping for simple / standard / complex tasks, with user overrides from config.json. */
+export function readModels(dataDir = dataRoot()) {
+  const custom = readConfig(dataDir).models;
+  if (!custom || typeof custom !== "object") return { ...DEFAULT_MODELS };
+  return {
+    simple: typeof custom.simple === "string" && custom.simple ? custom.simple : DEFAULT_MODELS.simple,
+    standard: typeof custom.standard === "string" && custom.standard ? custom.standard : DEFAULT_MODELS.standard,
+    complex: typeof custom.complex === "string" && custom.complex ? custom.complex : DEFAULT_MODELS.complex,
+  };
 }
 
 /** { perMillionTokens, currency }, or null when no price has been set. */

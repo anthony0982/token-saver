@@ -50,12 +50,24 @@ export function nodeCommand(env = process.env) {
 }
 
 const serverEntry = () => ({ command: nodeCommand(), args: [CLI_FILE, "server"] });
-const hookCommand = () => `"${nodeCommand()}" "${CLI_FILE}" hook PreToolUse`;
+const hookCommand = (event = "PreToolUse") => `"${nodeCommand()}" "${CLI_FILE}" hook ${event}`;
 
 // VS Code and Copilot CLI read the same folder but expect different shapes, so each gets a file.
+// UserPromptSubmit is registered only in the VS Code file so the agent host does not run it twice.
 const hookFileContents = () => [
-  { version: 1, hooks: { PreToolUse: [{ type: "command", command: hookCommand(), timeout: 5 }] } },
-  { version: 1, hooks: { preToolUse: [{ type: "command", bash: hookCommand(), powershell: `& ${hookCommand()}`, timeoutSec: 5 }] } },
+  {
+    version: 1,
+    hooks: {
+      PreToolUse: [{ type: "command", command: hookCommand("PreToolUse"), timeout: 5 }],
+      UserPromptSubmit: [{ type: "command", command: hookCommand("UserPromptSubmit"), timeout: 5 }],
+    },
+  },
+  {
+    version: 1,
+    hooks: {
+      preToolUse: [{ type: "command", bash: hookCommand("PreToolUse"), powershell: `& ${hookCommand("PreToolUse")}`, timeoutSec: 5 }],
+    },
+  },
 ];
 
 const instructionsContent = () => `---\napplyTo: "**"\n---\n# token-saver\n\n${GUIDANCE}\n`;

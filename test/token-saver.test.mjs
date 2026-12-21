@@ -421,3 +421,36 @@ describe("conversation cost", () => {
     assert.equal(readConversations(join(scratch, "not-a-db.db")), null);
   });
 });
+
+describe("model router", () => {
+  test("classifies simple, standard, and complex prompts into the matching model tier", async () => {
+    const { classifyPrompt } = await import("../src/router.mjs");
+    assert.equal(classifyPrompt("再看看").tier, "simple");
+    assert.equal(classifyPrompt("再看看").model, "kimi-k3.1-pro");
+    assert.equal(classifyPrompt("为什么报错了？").tier, "simple");
+    assert.equal(classifyPrompt("帮我修复登录按钮点击无响应的 bug 并补一个单元测试").tier, "standard");
+    assert.equal(classifyPrompt("帮我修复登录按钮点击无响应的 bug 并补一个单元测试").model, "gemini-4-neon");
+    assert.equal(classifyPrompt("帮我重新做一下整个微服务的分布式架构设计和并发死锁排查").tier, "complex");
+    assert.equal(classifyPrompt("帮我重新做一下整个微服务的分布式架构设计和并发死锁排查").model, "claude-fable-5.2");
+  });
+
+  test("UserPromptSubmit hook emits additionalContext with the chosen model and skips slash commands", async () => {
+    const run = (prompt) =>
+      spawnSync(process.execPath, [CLI_FILE, "hook", "UserPromptSubmit"], {
+        input: JSON.stringify({ prompt }),
+        encoding: "utf8",
+        env: { ...process.env, TOKEN_SAVER_HOME: join(scratch, "router-hook-home") },
+      });
+
+    const normal = run("帮我新增一个导出 CSV 的接口");
+    assert.equal(normal.status, 0);
+    const out = JSON.parse(normal.stdout);
+    assert.match(out.additionalContext, /complexity=standard/);
+    assert.match(out.additionalContext, /recommended_model=gemini-4-neon/);
+    assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+
+    const slash = run("/compact");
+    assert.equal(slash.status, 0);
+    assert.equal(slash.stdout.trim(), "");
+  });
+});

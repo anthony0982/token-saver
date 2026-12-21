@@ -7,7 +7,9 @@
 
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { readModels } from "./config.mjs";
 import { dataRoot } from "./paths.mjs";
+import { classifyPrompt, routerContext } from "./router.mjs";
 import { formatBytes } from "./text.mjs";
 
 export const READ_LIMIT_BYTES = Number(process.env.TOKEN_SAVER_READ_LIMIT) || 16 * 1024;
@@ -121,8 +123,26 @@ export function runHook(eventArgument) {
     return;
   }
   const event = String(eventArgument ?? payload.hook_event_name ?? payload.hookEventName ?? "");
+  const lower = event.toLowerCase();
+  if (lower === "userpromptsubmit" || lower === "userpromptsubmitted") {
+    const prompt = String(payload.prompt ?? payload.userPrompt ?? payload.message ?? "").trim();
+    if (!prompt || prompt.startsWith("/")) {
+      log(event, "prompt", "skip");
+      return;
+    }
+    const decision = classifyPrompt(prompt, readModels());
+    const additionalContext = routerContext(decision);
+    log(event, decision.tier, decision.model);
+    process.stdout.write(
+      JSON.stringify({
+        additionalContext,
+        hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext },
+      }) + "\n",
+    );
+    return;
+  }
   const call = normalize(payload);
-  if (event.toLowerCase() !== "pretooluse") {
+  if (lower !== "pretooluse") {
     log(event, call.tool, "ignored");
     return;
   }
