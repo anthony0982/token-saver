@@ -140,8 +140,8 @@ token-saver price            # 查看当前设置
 
 `token-saver setup` 同时会注册一个 `UserPromptSubmit` hook。每次提交消息前，本地规则（零延迟、不花 API 费用）会把任务分成三档并注入推荐模型：
 
-- `simple`（短查询、查状态、解释概念）→ `kimi-k3.1-pro`
-- `standard`（常规写代码、修 bug、加接口、写测试）→ `gemini-4-neon`
+- `simple`（短查询、查状态、解释概念、改文案/加一列/对齐另一端等机械小改动）→ `gpt-6.1-terra`
+- `standard`（常规写代码、做 UI 页面、修 bug、加接口、写测试）→ `gemini-4-neon`
 - `complex`（架构设计、大型重构、并发/死锁/安全审计等高难排查）→ `claude-fable-5.2`
 
 行为说明：

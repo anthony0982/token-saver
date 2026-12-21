@@ -426,8 +426,10 @@ describe("model router", () => {
   test("classifies simple, standard, and complex prompts into the matching model tier", async () => {
     const { classifyPrompt } = await import("../src/router.mjs");
     assert.equal(classifyPrompt("再看看").tier, "simple");
-    assert.equal(classifyPrompt("再看看").model, "kimi-k3.1-pro");
+    assert.equal(classifyPrompt("再看看").model, "gpt-6.1-terra");
     assert.equal(classifyPrompt("为什么报错了？").tier, "simple");
+    assert.equal(classifyPrompt("在后台表格里加一列最后活跃时间并改文案").tier, "simple");
+    assert.equal(classifyPrompt("在后台表格里加一列最后活跃时间并改文案").model, "gpt-6.1-terra");
     assert.equal(classifyPrompt("帮我修复登录按钮点击无响应的 bug 并补一个单元测试").tier, "standard");
     assert.equal(classifyPrompt("帮我修复登录按钮点击无响应的 bug 并补一个单元测试").model, "gemini-4-neon");
     assert.equal(classifyPrompt("帮我重新做一下整个微服务的分布式架构设计和并发死锁排查").tier, "complex");

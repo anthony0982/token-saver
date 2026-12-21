@@ -7,7 +7,7 @@
 // Runs locally with no LLM call, so classification itself costs $0 and < 1 ms.
 
 export const DEFAULT_MODELS = {
-  simple: "kimi-k3.1-pro",
+  simple: "gpt-6.1-terra",
   standard: "gemini-4-neon",
   complex: "claude-fable-5.2",
 };
@@ -16,6 +16,11 @@ const COMPLEX_PATTERNS = [
   /架构|重构|系统设计|技术方案|拆分服务|分布式|高并发|并发|竞态|死锁|内存泄漏|性能瓶颈|性能优化|安全审计|漏洞|根因分析|深层原因/,
   /一直修不好|还是报错|反复失败|彻底排查|全面审计|多模块|跨模块|迁移方案/,
   /\b(architect(ure)?|refactor|system design|distributed|concurrency|race condition|deadlock|memory leak|security audit|vulnerability|root cause|migration plan|performance bottleneck)\b/i,
+];
+
+const MECHANICAL_PATTERNS = [
+  /改文案|改文字|改字号|改颜色|改色值|改间距|加一列|加个字段|补注释|改名|重命名|格式化|搬运|对齐另一端|照着.*写/,
+  /\b(rename|typo|copy tweak|format|add a column|add field|port to (ios|android))\b/i,
 ];
 
 const CODING_PATTERNS = [
@@ -38,6 +43,9 @@ export function classifyPrompt(prompt, models = DEFAULT_MODELS) {
   }
   if (text.length >= 450 && CODING_PATTERNS.some((re) => re.test(text))) {
     return { tier: "complex", model: pick.complex, reason: "long multi-part engineering request" };
+  }
+  if (MECHANICAL_PATTERNS.some((re) => re.test(text)) && text.length < 180) {
+    return { tier: "simple", model: pick.simple, reason: "small mechanical edit, UI tweak, or straightforward port" };
   }
   if (CODING_PATTERNS.some((re) => re.test(text))) {
     return { tier: "standard", model: pick.standard, reason: "routine coding, fix, or configuration task" };
