@@ -20,9 +20,19 @@ export const LONG_CONTEXT_TOKENS = 200_000;
 // A request this large that read nothing from the cache paid for the whole conversation again.
 const REWRITE_MIN_TOKENS = 50_000;
 const MAX_ROWS = 12;
+const DAILY_DAYS = 14;
 
 export const copilotUsageFile = () =>
   process.env.TOKEN_SAVER_COPILOT_DB || join(process.env.COPILOT_HOME || join(homedir(), ".copilot"), "session-store.db");
+
+function localDays(count) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = new Date();
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (count - 1 - i));
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  });
+}
 
 /** Price per token, in nano-credits, of each token type on one logged request. */
 function pricesOf(tokenDetailsJson) {
@@ -76,6 +86,15 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
           GROUP BY e.session_id`,
       )
       .all(REWRITE_MIN_TOKENS, REWRITE_MIN_TOKENS, since);
+    const dailyRows = db
+      .prepare(
+        `SELECT date(created_at, 'localtime') AS day, COUNT(*) AS requests, SUM(total_nano_aiu) AS nano
+           FROM assistant_usage_events
+          WHERE date(created_at, 'localtime') >= date('now', 'localtime', ?)
+          GROUP BY day`,
+      )
+      .all(`-${DAILY_DAYS - 1} days`);
+    const dailyByDay = new Map(dailyRows.map((row) => [row.day, row]));
     const row = "SELECT id, model, input_tokens, created_at, token_details_json FROM assistant_usage_events";
     // A compaction request carries the size before compaction; the size after it is only known
     // once the next ordinary request is logged.
@@ -124,7 +143,11 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
       });
     }
     conversations.sort((a, b) => b.contextTokens - a.contextTokens);
-    return { hours, longContextTokens: LONG_CONTEXT_TOKENS, compaction, conversations: conversations.slice(0, MAX_ROWS) };
+    const dailySpend = localDays(DAILY_DAYS).map((day) => {
+      const row = dailyByDay.get(day);
+      return { day, requests: row?.requests ?? 0, spent: (row?.nano ?? 0) / NANO_CREDITS_PER_USD };
+    });
+    return { hours, longContextTokens: LONG_CONTEXT_TOKENS, compaction, conversations: conversations.slice(0, MAX_ROWS), dailySpend };
   } catch {
     return null;
   } finally {

@@ -281,7 +281,9 @@ describe("report", () => {
     try {
       const page = await fetch(report.url);
       assert.match(page.headers.get("content-type"), /text\/html/);
-      assert.match(await page.text(), /EventSource\("\/api\/stream"\)/);
+      const html = await page.text();
+      assert.match(html, /每天省下的钱（最近 14 天，所有项目）/);
+      assert.match(html, /EventSource\("\/api\/stream"\)/);
 
       const stream = await fetch(`${report.url}api/stream`);
       const reader = stream.body.getReader();
@@ -338,12 +340,14 @@ describe("report money", () => {
     const { writePrice } = await import("../src/config.mjs");
     assert.equal(collect(dataDir).price, null);
     assert.equal(collect(dataDir).total.savedCost, null);
+    assert.equal(collect(dataDir).daily.at(-1).savedCost, null);
 
     writePrice(12.5, "usd", dataDir);
     const report = collect(dataDir);
     assert.deepEqual(report.price, { perMillionTokens: 12.5, currency: "USD" });
     assert.equal(report.total.savedCost, 12.5);
     assert.equal(report.projects[0].today.savedCost, 12.5);
+    assert.equal(report.daily.at(-1).savedCost, 12.5);
     assert.throws(() => writePrice(1, "dollars", dataDir), /not a currency code/);
   });
 });
@@ -351,6 +355,18 @@ describe("report money", () => {
 describe("conversation cost", () => {
   const file = join(scratch, "copilot-usage.db");
   const iso = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const localDay = (offset) => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    day.setHours(12, 0, 0, 0);
+    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  };
+  const atLocalDay = (offset) => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    day.setHours(12, 0, 0, 0);
+    return day.toISOString();
+  };
   const details = JSON.stringify([
     { batchSize: 1_000_000, costPerBatch: 20e9, tokenType: "cache_read" },
     { batchSize: 1_000_000, costPerBatch: 1000e9, tokenType: "cache_write" },
@@ -412,6 +428,30 @@ describe("conversation cost", () => {
     assert.ok(Math.abs(report.compaction.net - 3.58) < 1e-9);
     assert.equal(report.conversations[0].compactions, 1);
     assert.ok(Math.abs(report.conversations[0].compactionSaved - 3.58) < 1e-9);
+  });
+
+  test("sums actual usage costs by local day for the last 14 days", async () => {
+    const dailyFile = join(scratch, "copilot-daily.db");
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dailyFile);
+    db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);
+             CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY, session_id TEXT, model TEXT, input_tokens INTEGER,
+               cache_read_tokens INTEGER, cache_write_tokens INTEGER, total_nano_aiu INTEGER, initiator TEXT,
+               token_details_json TEXT, created_at TEXT)`);
+    db.prepare("INSERT INTO sessions VALUES (?, ?)").run("dddddddd-daily", "/work/daily");
+    const add = db.prepare("INSERT INTO assistant_usage_events (session_id, model, input_tokens, cache_read_tokens, cache_write_tokens, total_nano_aiu, initiator, token_details_json, created_at) VALUES (?, 'm', 100, 0, 100, ?, 'agent', ?, ?)");
+    add.run("dddddddd-daily", 200e9, details, atLocalDay(0));
+    add.run("dddddddd-daily", 350e9, details, atLocalDay(0));
+    add.run("dddddddd-daily", 125e9, details, atLocalDay(-1));
+    add.run("dddddddd-daily", 900e9, details, atLocalDay(-15));
+    db.close();
+
+    const { readConversations } = await import("../src/copilot.mjs");
+    const { dailySpend } = readConversations(dailyFile);
+    assert.equal(dailySpend.length, 14);
+    assert.deepEqual(dailySpend.at(-1), { day: localDay(0), requests: 2, spent: 5.5 });
+    assert.deepEqual(dailySpend.at(-2), { day: localDay(-1), requests: 1, spent: 1.25 });
+    assert.deepEqual(dailySpend.at(-3), { day: localDay(-2), requests: 0, spent: 0 });
   });
 
   test("a missing or unexpected usage log gives null instead of failing", async () => {
