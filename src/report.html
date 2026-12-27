@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>token-saver 报告</title>
+<title>token-saver Report</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -126,91 +126,91 @@
 <body>
 <main>
   <header>
-    <h1>token-saver 报告</h1>
-    <div class="status" id="status"><span class="dot"></span><span id="statusText">连接中…</span></div>
+    <h1>token-saver Report</h1>
+    <div class="status" id="status"><span class="dot"></span><span id="statusText">Connecting…</span></div>
   </header>
 
-  <nav class="tabs" role="tablist" aria-label="报告分栏">
-    <button type="button" class="tab-btn active" role="tab" data-tab="overview" aria-selected="true">节省总览</button>
-    <button type="button" class="tab-btn" role="tab" data-tab="today" aria-selected="false">今日花费与平替 <span class="tab-pill" id="tabTodayPill" hidden></span></button>
-    <button type="button" class="tab-btn" role="tab" data-tab="context" aria-selected="false">对话上下文 <span class="tab-pill" id="tabContextPill" hidden></span></button>
-    <button type="button" class="tab-btn" role="tab" data-tab="habits" aria-selected="false">每日使用习惯建议 <span class="tab-pill" id="tabHabitsPill" hidden></span></button>
+  <nav class="tabs" role="tablist" aria-label="Report sections">
+    <button type="button" class="tab-btn active" role="tab" data-tab="overview" aria-selected="true">Savings Overview</button>
+    <button type="button" class="tab-btn" role="tab" data-tab="today" aria-selected="false">Today's Spend &amp; Alternatives <span class="tab-pill" id="tabTodayPill" hidden></span></button>
+    <button type="button" class="tab-btn" role="tab" data-tab="context" aria-selected="false">Conversation Context <span class="tab-pill" id="tabContextPill" hidden></span></button>
+    <button type="button" class="tab-btn" role="tab" data-tab="habits" aria-selected="false">Daily Habit Suggestions <span class="tab-pill" id="tabHabitsPill" hidden></span></button>
   </nav>
 
   <div class="tab-pane" id="pane-overview" role="tabpanel">
     <section class="kpis">
-      <div class="kpi main"><div class="label">省下的钱（估算）</div><div class="value" id="kCost">–</div><div class="sub" id="kCostSub">&nbsp;</div></div>
-      <div class="kpi"><div class="label">省下的 token（估算）</div><div class="value" id="kTokens">–</div><div class="sub" id="kTokensSub">&nbsp;</div></div>
-      <div class="kpi"><div class="label">挡在上下文之外</div><div class="value" id="kPct">–</div><div class="sub" id="kPctSub">&nbsp;</div></div>
-      <div class="kpi"><div class="label">调用次数</div><div class="value" id="kCalls">–</div><div class="sub" id="kCallsSub">&nbsp;</div></div>
+      <div class="kpi main"><div class="label">Money saved (est.)</div><div class="value" id="kCost">–</div><div class="sub" id="kCostSub">&nbsp;</div></div>
+      <div class="kpi"><div class="label">Tokens saved (est.)</div><div class="value" id="kTokens">–</div><div class="sub" id="kTokensSub">&nbsp;</div></div>
+      <div class="kpi"><div class="label">Kept out of context</div><div class="value" id="kPct">–</div><div class="sub" id="kPctSub">&nbsp;</div></div>
+      <div class="kpi"><div class="label">Tool calls</div><div class="value" id="kCalls">–</div><div class="sub" id="kCallsSub">&nbsp;</div></div>
     </section>
 
     <section class="panel">
-      <h2>每天省下的钱（最近 14 天，所有项目）</h2>
+      <h2>Daily money saved (last 14 days, all projects)</h2>
       <div class="chart" id="chart"></div>
       <p class="note" id="dailyCostNote" hidden></p>
     </section>
 
     <section class="panel">
-      <h2>按项目</h2>
+      <h2>By project</h2>
       <div class="scroll">
         <table>
-          <thead><tr><th>项目</th><th>省下的钱</th><th>省下的 token</th><th>挡掉比例</th><th>今天省下</th><th>最近活动</th></tr></thead>
+          <thead><tr><th>Project</th><th>Money saved</th><th>Tokens saved</th><th>Block ratio</th><th>Saved today</th><th>Last activity</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <div class="empty" id="empty" hidden>还没有记录。在 VS Code 里让 agent 用一次 ts_run 或 ts_read，这里就会出现数据。</div>
+      <div class="empty" id="empty" hidden>No data yet. Ask your agent to run ts_run or ts_read once in VS Code and it will show up here.</div>
     </section>
 
     <p class="note" id="notePrice"></p>
     <p class="note" id="noteEstimate"></p>
-    <p class="note">“原始”是不经 token-saver 时会进入上下文的字节数（整段命令输出、整个文件）。按行读取和检索不计入节省。</p>
+    <p class="note">"Raw" is the byte count that would have entered context without token-saver (full command output, whole file). Ranged reads and searches do not count as savings.</p>
     <p class="note warn" id="noteUnreadable" hidden></p>
   </div>
 
   <div class="tab-pane" id="pane-today" role="tabpanel" hidden>
     <section class="panel" id="copilotDailyPanel" hidden>
-      <h2>每天实际花费（Copilot，最近 14 天）</h2>
+      <h2>Daily actual spend (Copilot, last 14 days)</h2>
       <div class="spend-scroll"><div class="chart spend-chart" id="copilotDailyChart"></div></div>
     </section>
 
     <section class="panel" id="copilotTodayPanel" hidden>
-      <h2 id="copilotTodayTitle">今日花费分析</h2>
+      <h2 id="copilotTodayTitle">Today's Spend Analysis</h2>
       <div class="today-grid">
         <div class="today-sub">
-          <h3>按模型汇总</h3>
+          <h3>By model</h3>
           <div class="scroll">
             <table>
-              <thead><tr><th>模型</th><th>花费</th><th>占比</th><th>请求数</th><th>单次均价</th></tr></thead>
+              <thead><tr><th>Model</th><th>Spend</th><th>Share</th><th>Requests</th><th>Avg / request</th></tr></thead>
               <tbody id="todayByModelRows"></tbody>
             </table>
           </div>
         </div>
         <div class="today-sub">
-          <h3>按项目汇总</h3>
+          <h3>By project</h3>
           <div class="scroll">
             <table>
-              <thead><tr><th>项目</th><th>花费</th><th>占比</th><th>请求数</th></tr></thead>
+              <thead><tr><th>Project</th><th>Spend</th><th>Share</th><th>Requests</th></tr></thead>
               <tbody id="todayByProjectRows"></tbody>
             </table>
           </div>
         </div>
       </div>
 
-      <h3>花销前 5 平替降本分析</h3>
+      <h3>Top 5 cheaper-substitute analysis</h3>
       <p class="today-alt-summary" id="todayAltSummary" hidden></p>
       <div class="scroll">
         <table>
-          <thead><tr><th>排名 / 任务</th><th>当前花费</th><th>建议平替</th><th>预计可省</th><th class="left">平替说明与优化建议</th></tr></thead>
+          <thead><tr><th>Rank / Task</th><th>Current spend</th><th>Suggested substitute</th><th>Est. savings</th><th class="left">Reasoning &amp; tips</th></tr></thead>
           <tbody id="todayTop5Rows"></tbody>
         </table>
       </div>
 
       <details class="today-details" open>
-        <summary id="todayDetailSummary">今日任务明细</summary>
+        <summary id="todayDetailSummary">Today's task breakdown</summary>
         <div class="scroll">
           <table>
-            <thead><tr><th>任务 / 项目</th><th class="left">模型</th><th>时段</th><th>请求数</th><th>花费</th><th>占比</th></tr></thead>
+            <thead><tr><th>Task / Project</th><th class="left">Model</th><th>Time</th><th>Requests</th><th>Spend</th><th>Share</th></tr></thead>
             <tbody id="todayItemRows"></tbody>
           </table>
         </div>
@@ -219,7 +219,7 @@
     </section>
 
     <section class="panel" id="todayEmptyPanel" hidden>
-      <div class="empty">今天还没有 Copilot 用量记录（或未读取到 ~/.copilot/session-store.db）。</div>
+      <div class="empty">No Copilot usage records for today (or ~/.copilot/session-store.db could not be read).</div>
     </section>
   </div>
 
@@ -229,24 +229,24 @@
       <p id="copilotSummary" hidden></p>
       <div class="scroll">
         <table>
-          <thead><tr><th>对话</th><th>当前上下文</th><th>每次请求重读</th><th>停顿后重建一次</th><th>花费</th><th>其中重建</th><th>压缩净省</th></tr></thead>
+          <thead><tr><th>Conversation</th><th>Current context</th><th>Reread per request</th><th>Rewrite after pause</th><th>Spend</th><th>Of which rewrite</th><th>Net compaction savings</th></tr></thead>
           <tbody id="copilotRows"></tbody>
         </table>
       </div>
       <p class="note" id="copilotNote"></p>
     </section>
     <section class="panel" id="contextEmptyPanel" hidden>
-      <div class="empty">最近 24 小时内暂无 Copilot 对话上下文记录。</div>
+      <div class="empty">No Copilot conversation context records in the last 24 hours.</div>
     </section>
   </div>
 
   <div class="tab-pane" id="pane-habits" role="tabpanel" hidden>
     <section class="panel">
-      <h2 id="habitsTitle">每日 AI 使用习惯分析与省钱建议</h2>
+      <h2 id="habitsTitle">Daily AI usage-habit analysis &amp; cost-saving suggestions</h2>
       <div class="habit-days" id="habitDays"></div>
       <div class="md-body" id="habitBody"></div>
       <div class="empty" id="habitEmpty" hidden>
-        还没有每日使用习惯报告。每日定时 AI 分析生成后，会自动保存到 <code>~/.token-saver/habit-reports/YYYY-MM-DD.md</code> 并展示在这里。
+        No daily habit report yet. Once a scheduled AI analysis runs, it is saved to <code>~/.token-saver/habit-reports/YYYY-MM-DD.md</code> and shown here.
       </div>
     </section>
   </div>
@@ -276,11 +276,11 @@ function bytes(n) {
 
 function ago(ts) {
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (s < 10) return "刚刚";
-  if (s < 60) return s + " 秒前";
-  if (s < 3600) return Math.floor(s / 60) + " 分钟前";
-  if (s < 86400) return Math.floor(s / 3600) + " 小时前";
-  return Math.floor(s / 86400) + " 天前";
+  if (s < 10) return "just now";
+  if (s < 60) return s + "s ago";
+  if (s < 3600) return Math.floor(s / 60) + "m ago";
+  if (s < 86400) return Math.floor(s / 3600) + "h ago";
+  return Math.floor(s / 86400) + "d ago";
 }
 
 function el(tag, className, text) {
@@ -405,7 +405,7 @@ function renderHabitReports(reports) {
   const list = Array.isArray(reports) ? reports : [];
   const pill = $("tabHabitsPill");
   pill.hidden = list.length === 0;
-  pill.textContent = list.length + " 份";
+  pill.textContent = String(list.length);
   $("habitEmpty").hidden = list.length > 0;
   if (!list.length) {
     $("habitDays").replaceChildren();
@@ -431,27 +431,27 @@ function renderHabitReports(reports) {
 function render(d) {
   latest = d;
   const cost = (x) => (d.price ? money(x.savedCost, d.price.currency) : "–");
-  $("kCost").textContent = d.price ? cost(d.total) : "未设置单价";
+  $("kCost").textContent = d.price ? cost(d.total) : "Price not set";
   $("kCost").classList.toggle("unset", !d.price);
-  $("kCostSub").textContent = d.price ? "今天 " + cost(d.today) : "运行 token-saver price <每百万 token 的价格>";
+  $("kCostSub").textContent = d.price ? "Today " + cost(d.today) : "Run token-saver price <price per 1M tokens>";
   $("kTokens").textContent = whole.format(d.total.savedTokens);
-  $("kTokensSub").textContent = "今天 " + whole.format(d.today.savedTokens);
+  $("kTokensSub").textContent = "Today " + whole.format(d.today.savedTokens);
   $("kPct").textContent = d.total.rawBytes ? percent(d.total.keptOut) : "–";
   $("kPctSub").textContent = bytes(d.total.rawBytes) + " → " + bytes(d.total.sentBytes);
   $("kCalls").textContent = whole.format(d.total.calls);
-  $("kCallsSub").textContent = "今天 " + whole.format(d.today.calls) + " · " + d.projects.length + " 个项目";
+  $("kCallsSub").textContent = "Today " + whole.format(d.today.calls) + " · " + d.projects.length + " projects";
 
   const chart = $("chart");
   const dailyCostNote = $("dailyCostNote");
   chart.hidden = !d.price;
   dailyCostNote.hidden = Boolean(d.price);
-  dailyCostNote.textContent = d.price ? "" : "设置每百万 token 单价后显示金额：运行 token-saver price <价格> [币种]。";
+  dailyCostNote.textContent = d.price ? "" : "Set a price per million tokens to show amounts: run token-saver price <price> [currency].";
   if (d.price) {
     const peak = Math.max(1, ...d.daily.map((x) => x.savedCost ?? 0));
     chart.replaceChildren(...d.daily.map((x, i) => {
       const savedCost = x.savedCost ?? 0;
       const col = el("div", "col" + (savedCost > 0 ? "" : " zero") + (i === d.daily.length - 1 ? " today" : ""));
-      col.title = x.day + "：省下 " + money(savedCost, d.price.currency) + "，" + x.calls + " 次调用";
+      col.title = x.day + ": saved " + money(savedCost, d.price.currency) + ", " + x.calls + " calls";
       const bar = el("div", "bar");
       bar.style.height = savedCost > 0 ? Math.max(2, (savedCost / peak) * 100) + "%" : "2px";
       col.append(el("div", "num", savedCost > 0 ? money(savedCost, d.price.currency) : ""), bar, el("div", "day", x.day.slice(5)));
@@ -468,10 +468,10 @@ function render(d) {
     const tr = el("tr");
     const project = el("td", "project");
     project.append(
-      el("div", "name", p.name ?? "未记录路径的项目"),
+      el("div", "name", p.name ?? "Project with no recorded path"),
       // Zero-width spaces let a long path wrap at a slash instead of mid-name.
-      el("div", "path", p.path ? p.path.replaceAll("/", "/\u200b") : "库 " + p.id + "；该项目下次使用后会显示路径"),
-      el("div", "tools", p.tools.map((t) => t.tool + " " + t.calls + " 次").join(" · ")),
+      el("div", "path", p.path ? p.path.replaceAll("/", "/\u200b") : "Store " + p.id + "; the path will appear after the project's next use"),
+      el("div", "tools", p.tools.map((t) => t.tool + " " + t.calls + "x").join(" · ")),
     );
     const meter = el("div", "meter");
     const track = el("div", "track");
@@ -481,26 +481,26 @@ function render(d) {
     meter.append(track, el("span", "", percent(p.keptOut)));
     tr.append(
       project,
-      cell("省下的钱", el("span", "saved", cost(p))),
-      cell("省下的 token", el("div", "tokens", whole.format(p.savedTokens)), el("div", "small", bytes(p.rawBytes) + " → " + bytes(p.sentBytes))),
-      cell("挡掉比例", meter),
+      cell("Money saved", el("span", "saved", cost(p))),
+      cell("Tokens saved", el("div", "tokens", whole.format(p.savedTokens)), el("div", "small", bytes(p.rawBytes) + " → " + bytes(p.sentBytes))),
+      cell("Block ratio", meter),
       p.today.calls
-        ? cell("今天省下", el("div", "", cost(p.today)), el("div", "small", whole.format(p.today.savedTokens) + " token"))
-        : cell("今天省下", "–"),
-      cell("最近活动", el("span", "small", ago(p.lastAt))),
+        ? cell("Saved today", el("div", "", cost(p.today)), el("div", "small", whole.format(p.today.savedTokens) + " tokens"))
+        : cell("Saved today", "–"),
+      cell("Last activity", el("span", "small", ago(p.lastAt))),
     );
     return tr;
   }));
   $("empty").hidden = d.projects.length > 0;
 
   $("notePrice").textContent = d.price
-    ? "金额 = 省下的 token × 单价（每百万 token " + money(d.price.perMillionTokens, d.price.currency) + "）。每个 token 只算一次，不含它留在上下文里之后每轮对话重复计费的部分。"
-    : "还没有设置单价，所以不显示金额。用 token-saver price 设置每百万 token 的价格后，这里会自动更新。";
+    ? "Amount = tokens saved x unit price (" + money(d.price.perMillionTokens, d.price.currency) + " per 1M tokens). Each token is counted once; the repeated per-turn reread cost while it stays in context is not included."
+    : "No unit price is set, so no amounts are shown. Run token-saver price to set a price per million tokens and this will update automatically.";
   renderCopilot(d.copilot);
   renderHabitReports(d.habitReports);
-  $("noteEstimate").textContent = "token 数按每 " + d.bytesPerToken + " 字节 1 个 token 估算，实际比例随模型和内容变化。";
+  $("noteEstimate").textContent = "Token counts are estimated at 1 token per " + d.bytesPerToken + " bytes; the real ratio varies by model and content.";
   $("noteUnreadable").hidden = !d.unreadable;
-  $("noteUnreadable").textContent = d.unreadable ? "有 " + d.unreadable + " 个项目库读取失败，未计入。" : "";
+  $("noteUnreadable").textContent = d.unreadable ? d.unreadable + " project store(s) failed to read and are excluded." : "";
 }
 
 function renderDailySpend(c) {
@@ -510,7 +510,7 @@ function renderDailySpend(c) {
   const peak = Math.max(0, ...days.map((x) => x.spent));
   $("copilotDailyChart").replaceChildren(...days.map((x, i) => {
     const col = el("div", "col" + (x.spent ? "" : " zero") + (i === days.length - 1 ? " today" : ""));
-    col.title = x.day + "：花费 " + money(x.spent, "USD") + "，" + x.requests + " 次请求";
+    col.title = x.day + ": spent " + money(x.spent, "USD") + ", " + x.requests + " requests";
     const bar = el("div", "bar");
     bar.style.height = x.spent && peak ? Math.max(2, (x.spent / peak) * 100) + "%" : "2px";
     col.append(el("div", "num", x.spent ? money(x.spent, "USD") : ""), bar, el("div", "day", x.day.slice(5)));
@@ -531,18 +531,18 @@ function renderTodaySpend(c) {
 
   const usd = (x) => (x === null || x === undefined ? "–" : money(x, "USD"));
   $("copilotTodayTitle").textContent =
-    "今日花费分析（" + t.day + "，共 " + usd(t.spent) + " · " + whole.format(t.requests) + " 次请求）";
+    "Today's Spend Analysis (" + t.day + ", total " + usd(t.spent) + " · " + whole.format(t.requests) + " requests)";
 
   $("todayByModelRows").replaceChildren(...t.byModel.map((m) => {
     const tr = el("tr");
-    const nameTd = cell("模型", el("span", "name", m.model));
-    if (m.expensive) nameTd.append(el("span", "badge", "贵模型"));
+    const nameTd = cell("Model", el("span", "name", m.model));
+    if (m.expensive) nameTd.append(el("span", "badge", "pricey"));
     tr.append(
       nameTd,
-      cell("花费", el("span", m.expensive ? "tokens warn" : "tokens", usd(m.spent))),
-      cell("占比", percent(m.share)),
-      cell("请求数", whole.format(m.requests)),
-      cell("单次均价", el("span", "small", usd(m.avgCost))),
+      cell("Spend", el("span", m.expensive ? "tokens warn" : "tokens", usd(m.spent))),
+      cell("Share", percent(m.share)),
+      cell("Requests", whole.format(m.requests)),
+      cell("Avg / request", el("span", "small", usd(m.avgCost))),
     );
     return tr;
   }));
@@ -550,14 +550,14 @@ function renderTodaySpend(c) {
   $("todayByProjectRows").replaceChildren(...t.byProject.map((p) => {
     const tr = el("tr");
     const proj = el("td", "project");
-    proj.dataset.label = "项目";
-    proj.append(el("div", "name", p.name ?? "未知项目"));
+    proj.dataset.label = "Project";
+    proj.append(el("div", "name", p.name ?? "Unknown project"));
     if (p.path) proj.append(el("div", "path", p.path.replaceAll("/", "/\u200b")));
     tr.append(
       proj,
-      cell("花费", el("span", "tokens", usd(p.spent))),
-      cell("占比", percent(p.share)),
-      cell("请求数", whole.format(p.requests)),
+      cell("Spend", el("span", "tokens", usd(p.spent))),
+      cell("Share", percent(p.share)),
+      cell("Requests", whole.format(p.requests)),
     );
     return tr;
   }));
@@ -570,8 +570,8 @@ function renderTodaySpend(c) {
   if (top5.length > 0 && top5Spent > 0) {
     altSummary.hidden = false;
     altSummary.replaceChildren(
-      "前 " + top5.length + " 项合计花费 " + usd(top5Spent) + "（占今日 " + percent(top5Spent / t.spent) + "）；按建议平替后预计 " + usd(top5Est) + "，可省 ",
-      el("strong", "", usd(top5Saved) + "（-" + percent(top5Saved / top5Spent) + "）"),
+      "Top " + top5.length + " items total " + usd(top5Spent) + " (" + percent(top5Spent / t.spent) + " of today); with suggested substitutes estimated " + usd(top5Est) + ", saving ",
+      el("strong", "", usd(top5Saved) + " (-" + percent(top5Saved / top5Spent) + ")"),
     );
   } else {
     altSummary.hidden = true;
@@ -580,35 +580,35 @@ function renderTodaySpend(c) {
   $("todayTop5Rows").replaceChildren(...top5.map((x) => {
     const tr = el("tr");
     const taskTd = el("td", "task-col");
-    taskTd.dataset.label = "排名 / 任务";
-    const head = el("div", "name", "#" + x.rank + " · " + (x.project ?? "未知项目"));
-    if (x.expensive) head.append(el("span", "badge", "贵模型"));
+    taskTd.dataset.label = "Rank / Task";
+    const head = el("div", "name", "#" + x.rank + " · " + (x.project ?? "Unknown project"));
+    if (x.expensive) head.append(el("span", "badge", "pricey"));
     taskTd.append(
       head,
-      el("div", "path", x.model + " · 会话 " + x.sessionId + (x.time ? " · " + x.time : "")),
+      el("div", "path", x.model + " · session " + x.sessionId + (x.time ? " · " + x.time : "")),
       el("div", "small", x.task),
     );
 
-    const spentTd = cell("当前花费", el("div", x.expensive ? "tokens warn" : "tokens", usd(x.spent)), el("div", "small", whole.format(x.requests) + " 次请求"));
+    const spentTd = cell("Current spend", el("div", x.expensive ? "tokens warn" : "tokens", usd(x.spent)), el("div", "small", whole.format(x.requests) + " requests"));
 
     const recTd = x.recommended
-      ? cell("建议平替", el("div", "name", x.recommended.model), el("div", "small", "预计 " + usd(x.recommended.estSpent)))
-      : cell("建议平替", el("span", "small", "已是当前最低价"));
+      ? cell("Suggested substitute", el("div", "name", x.recommended.model), el("div", "small", "Est. " + usd(x.recommended.estSpent)))
+      : cell("Suggested substitute", el("span", "small", "Already cheapest"));
 
     const saveTd = x.recommended
-      ? cell("预计可省", el("div", "saved", usd(x.recommended.saved)), el("div", "small", "-" + percent(x.recommended.savedPct)))
-      : cell("预计可省", "–");
+      ? cell("Est. savings", el("div", "saved", usd(x.recommended.saved)), el("div", "small", "-" + percent(x.recommended.savedPct)))
+      : cell("Est. savings", "–");
 
     const reasonTd = el("td", "reason-col");
-    reasonTd.dataset.label = "平替说明与优化建议";
+    reasonTd.dataset.label = "Reasoning & tips";
     if (x.recommended) reasonTd.append(el("div", "alt-reason", x.recommended.reason));
-    else reasonTd.append(el("div", "alt-reason", "当前所用模型已在本机记录中属低价档位"));
+    else reasonTd.append(el("div", "alt-reason", "The current model is already in the low-cost tier of your local records"));
     if (x.budgetAlternative) {
       reasonTd.append(
         el(
           "div",
           "alt-extra",
-          "轻量/机械步骤备选：" + x.budgetAlternative.model + "（约 " + usd(x.budgetAlternative.estSpent) + "，可省 " + percent(x.budgetAlternative.savedPct) + "）",
+          "Budget alternative for light/mechanical steps: " + x.budgetAlternative.model + " (~" + usd(x.budgetAlternative.estSpent) + ", saves " + percent(x.budgetAlternative.savedPct) + ")",
         ),
       );
     }
@@ -619,47 +619,47 @@ function renderTodaySpend(c) {
   }));
 
   const totalCount = t.items.length + (t.other ? t.other.count : 0);
-  $("todayDetailSummary").textContent = "今日任务明细（按会话 × 模型，共 " + totalCount + " 项）";
+  $("todayDetailSummary").textContent = "Today's task breakdown (session x model, " + totalCount + " items)";
   const detailRows = t.items.map((x) => {
     const tr = el("tr");
     const taskTd = el("td", "task-col");
-    taskTd.dataset.label = "任务 / 项目";
+    taskTd.dataset.label = "Task / Project";
     taskTd.append(
-      el("div", "name", (x.project ?? "未知项目") + " · 会话 " + x.sessionId),
+      el("div", "name", (x.project ?? "Unknown project") + " · session " + x.sessionId),
       el("div", "small", x.task),
     );
     const modelTd = el("td", "reason-col");
-    modelTd.dataset.label = "模型";
+    modelTd.dataset.label = "Model";
     modelTd.append(el("span", "", x.model));
-    if (x.expensive) modelTd.append(el("span", "badge", "贵模型"));
+    if (x.expensive) modelTd.append(el("span", "badge", "pricey"));
     tr.append(
       taskTd,
       modelTd,
-      cell("时段", el("span", "small", x.time || "–")),
-      cell("请求数", whole.format(x.requests)),
-      cell("花费", el("span", x.expensive ? "tokens warn" : "tokens", usd(x.spent))),
-      cell("占比", percent(x.share)),
+      cell("Time", el("span", "small", x.time || "–")),
+      cell("Requests", whole.format(x.requests)),
+      cell("Spend", el("span", x.expensive ? "tokens warn" : "tokens", usd(x.spent))),
+      cell("Share", percent(x.share)),
     );
     return tr;
   });
   if (t.other) {
     const tr = el("tr");
     const otherTd = el("td", "task-col");
-    otherTd.dataset.label = "任务 / 项目";
-    otherTd.append(el("div", "small", "其余 " + t.other.count + " 项低花费明细汇总"));
+    otherTd.dataset.label = "Task / Project";
+    otherTd.append(el("div", "small", t.other.count + " other low-cost items combined"));
     tr.append(
       otherTd,
-      cell("模型", "–"),
-      cell("时段", "–"),
-      cell("请求数", whole.format(t.other.requests)),
-      cell("花费", el("span", "small", usd(t.other.spent))),
-      cell("占比", percent(t.spent > 0 ? t.other.spent / t.spent : 0)),
+      cell("Model", "–"),
+      cell("Time", "–"),
+      cell("Requests", whole.format(t.other.requests)),
+      cell("Spend", el("span", "small", usd(t.other.spent))),
+      cell("Share", percent(t.spent > 0 ? t.other.spent / t.spent : 0)),
     );
     detailRows.push(tr);
   }
   $("todayItemRows").replaceChildren(...detailRows);
   $("todayNote").textContent =
-    "平替花费按本机 Copilot 用量库最近 30 天内各非贵模型的实际单价（输入 / 缓存读取 / 缓存写入 / 输出）套用今日真实 token 分布估算，仅推荐非 Claude、非 GPT-6.1+ 的安全平替模型。";
+    "Substitute cost is estimated by applying each safe model's actual per-token rates (input / cache read / cache write / output) recorded in your local Copilot usage DB over the last 30 days to today's real token distribution. Only non-Claude, non-GPT-6.1+ models are recommended.";
 }
 
 // What conversations cost, from Copilot's own usage log: this is money token-saver does not reduce.
@@ -671,19 +671,19 @@ function renderCopilot(c) {
   pill.hidden = rows.length === 0;
   if (rows.length > 0) {
     const longCount = rows.filter((x) => x.long).length;
-    pill.textContent = longCount ? longCount + " 过长" : rows.length + " 个";
+    pill.textContent = longCount ? longCount + " oversized" : String(rows.length);
   }
   if (!rows.length) return;
   const usd = (x) => (x === null ? "–" : money(x, "USD"));
-  $("copilotTitle").textContent = "对话上下文（最近 " + c.hours + " 小时，来自 Copilot 的用量记录）";
+  $("copilotTitle").textContent = "Conversation context (last " + c.hours + " hours, from Copilot usage records)";
   const comp = c.compaction;
   const summary = $("copilotSummary");
   if (comp && comp.count > 0) {
     summary.hidden = false;
     summary.replaceChildren(
-      "对话压缩共 " + comp.count + " 次，估算净省 ",
+      comp.count + " compaction(s), estimated net savings ",
       el("strong", comp.net < 0 ? "warn" : "", usd(comp.net)),
-      "（少花 " + usd(comp.avoided) + "，压缩本身 " + usd(comp.cost) + "）",
+      " (avoided " + usd(comp.avoided) + ", compaction itself " + usd(comp.cost) + ")",
     );
   } else {
     summary.hidden = true;
@@ -692,29 +692,29 @@ function renderCopilot(c) {
     const tr = el("tr");
     const who = el("td", "project");
     who.append(
-      el("div", "name", x.name ?? "未知项目"),
-      el("div", "path", x.model + " · 会话 " + x.id + (x.lastAt ? " · " + ago(x.lastAt) : "")),
+      el("div", "name", x.name ?? "Unknown project"),
+      el("div", "path", x.model + " · session " + x.id + (x.lastAt ? " · " + ago(x.lastAt) : "")),
     );
-    const size = el("span", x.long ? "tokens warn" : "tokens", whole.format(x.contextTokens) + " token");
-    const sizeCell = cell("当前上下文", size);
-    if (x.compactedSince) sizeCell.append(el("div", "small", "之后已压缩，下次请求后更新"));
-    else if (x.long) sizeCell.append(el("span", "badge", "过长"));
+    const size = el("span", x.long ? "tokens warn" : "tokens", whole.format(x.contextTokens) + " tokens");
+    const sizeCell = cell("Current context", size);
+    if (x.compactedSince) sizeCell.append(el("div", "small", "compacted since; updates on next request"));
+    else if (x.long) sizeCell.append(el("span", "badge", "oversized"));
     tr.append(
       who,
       sizeCell,
-      cell("每次请求重读", usd(x.rereadCost)),
-      cell("停顿后重建一次", usd(x.rewriteCost)),
-      cell("花费", el("div", "", usd(x.spent)), el("div", "small", x.requests + " 次请求")),
-      x.rewrites ? cell("其中重建", el("div", "warn", usd(x.rewriteSpent)), el("div", "small", x.rewrites + " 次")) : cell("其中重建", "–"),
+      cell("Reread per request", usd(x.rereadCost)),
+      cell("Rewrite after pause", usd(x.rewriteCost)),
+      cell("Spend", el("div", "", usd(x.spent)), el("div", "small", x.requests + " requests")),
+      x.rewrites ? cell("Of which rewrite", el("div", "warn", usd(x.rewriteSpent)), el("div", "small", x.rewrites + "x")) : cell("Of which rewrite", "–"),
       x.compactions
-        ? cell("压缩净省", el("div", x.compactionSaved < 0 ? "warn" : "saved", usd(x.compactionSaved)), el("div", "small", x.compactions + " 次"))
-        : cell("压缩净省", "–"),
+        ? cell("Net compaction savings", el("div", x.compactionSaved < 0 ? "warn" : "saved", usd(x.compactionSaved)), el("div", "small", x.compactions + "x"))
+        : cell("Net compaction savings", "–"),
     );
     return tr;
   }));
   $("copilotNote").textContent =
-    "每次请求都会重读整段对话；停顿超过提示缓存的寿命后，下一次请求要把整段对话重新写入缓存。两项都按对话大小计费，token-saver 压缩工具输出并不能减少它们。" +
-    "“压缩净省”按压缩后每次请求少读/少重建的 token 减去压缩本身的花费估算。超过 " + whole.format(c.longContextTokens) + " token 的对话标为“过长”：在该会话里运行 /compact，或新开一个会话。";
+    "Every request rereads the whole conversation; after a pause longer than the prompt cache lifetime, the next request rewrites the entire conversation into cache. Both are billed on conversation size and cannot be reduced by token-saver's tool-output trimming. " +
+    "\"Net compaction savings\" estimates avoided reread/rewrite tokens after compaction minus the compaction call cost. Conversations over " + whole.format(c.longContextTokens) + " tokens are flagged as oversized: run /compact in that session or start a new one.";
 }
 
 function setStatus(state, text) {
@@ -723,10 +723,10 @@ function setStatus(state, text) {
 }
 
 const stream = new EventSource("/api/stream");
-stream.onopen = () => setStatus("live", "实时更新中");
+stream.onopen = () => setStatus("live", "Live updating");
 stream.onmessage = (event) => render(JSON.parse(event.data));
-stream.onerror = () => setStatus("down", "连接断开，正在重试…");
-// "3 分钟前" has to move even when no new data arrives.
+stream.onerror = () => setStatus("down", "Disconnected, retrying…");
+// "3m ago" has to move even when no new data arrives.
 setInterval(() => latest && render(latest), 30000);
 </script>
 </body>

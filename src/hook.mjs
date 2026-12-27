@@ -165,7 +165,7 @@ export function decideTool(call, limit = READ_LIMIT_BYTES, session = {}) {
     };
   }
   if (pendingOverkill && !confirmed && !CONFIRMATION_BYPASS_TOOL.test(call.tool)) {
-    const rec = recommendedModel ? `（建议平替：${recommendedModel}）` : "";
+    const rec = recommendedModel ? ` (suggested substitute: ${recommendedModel})` : "";
     return {
       decision: "deny",
       reason:
@@ -255,14 +255,14 @@ export function runHook(eventArgument) {
           });
         }
         blockReason =
-          `token-saver: 当前会话运行在贵模型 "${decision.activeModel}" 上，且本次任务涉及大规模会话重建或高 token 消耗，已在发送给模型前拦截（0 token 消耗）。` +
-          `如需继续，请在消息开头加上「确认使用」后重发（或先回复「确认继续」）；否则请切换到 ${decision.model}。`;
+          `token-saver: this session is running on pricey model "${decision.activeModel}" and the task involves large-scale session rebuild or high token consumption. Blocked before hitting the model (0 tokens spent). ` +
+          `To continue, prefix your prompt with "确认使用" (confirm use) and resend, or reply "确认继续" first; otherwise switch to ${decision.model}.`;
       } else {
         confirmed = Boolean(prior?.confirmed && prior.model === decision.activeModel && !prior.pendingHighToken);
         if (!confirmed) {
           blockReason =
-            `token-saver: 当前会话运行在贵模型 "${decision.activeModel}"（Claude / GPT-6.1+），已在发送给模型前拦截（0 token 消耗）。` +
-            `如需继续使用此模型，请在消息开头加上「确认使用」后重发（或先回复「确认继续」）；否则请切换到 ${decision.model}。`;
+            `token-saver: this session is running on pricey model "${decision.activeModel}" (Claude / GPT-6.1+). Blocked before hitting the model (0 tokens spent). ` +
+            `To keep using this model, prefix your prompt with "确认使用" and resend, or reply "确认继续" first; otherwise switch to ${decision.model}.`;
         }
       }
     } else if (decision.overkillActive) {
@@ -300,8 +300,8 @@ export function runHook(eventArgument) {
           });
         }
         blockReason =
-          `token-saver: 当前模型 "${decision.activeModel}" 超出本次简单任务的需要，建议切换到 "${decision.model}"（或更低价的 gpt-6-luna）更省钱。` +
-          `已在发送给模型前拦截（0 token 消耗）。如需继续用 "${decision.activeModel}"，请在消息开头加上「确认使用」后重发（或先回复「确认继续」）。`;
+          `token-saver: current model "${decision.activeModel}" exceeds what this simple task needs; switching to "${decision.model}" (or the even cheaper gpt-6-luna) saves money. ` +
+          `Blocked before hitting the model (0 tokens spent). To continue on "${decision.activeModel}", prefix your prompt with "确认使用" and resend, or reply "确认继续" first.`;
       }
     } else if (prior?.pendingOverkill && session.sessionId) {
       writeSessionApproval(session.sessionId, {

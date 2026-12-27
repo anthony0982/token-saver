@@ -303,7 +303,7 @@ describe("report", () => {
       const page = await fetch(report.url);
       assert.match(page.headers.get("content-type"), /text\/html/);
       const html = await page.text();
-      assert.match(html, /每天省下的钱（最近 14 天，所有项目）/);
+      assert.match(html, /Daily money saved \(last 14 days, all projects\)/);
       assert.match(html, /EventSource\("\/api\/stream"\)/);
 
       const stream = await fetch(`${report.url}api/stream`);
@@ -543,8 +543,8 @@ describe("conversation cost", () => {
     assert.equal(isExpensiveModel(first.recommended.model), false);
     assert.ok(first.recommended.estSpent < first.spent);
     assert.ok(Math.abs(first.recommended.estSpent - 1.05) < 1e-6); // 300k*$3/1M + 10k*$15/1M = $1.05
-    assert.match(first.contextTip, /峰值上下文/);
-    assert.match(first.contextTip, /缓存重建/);
+    assert.match(first.contextTip, /Peak context/);
+    assert.match(first.contextTip, /cache rewrite/);
 
     assert.equal(second.model, "gemini-4-neon");
     assert.equal(second.recommended.model, "gpt-6-luna");
@@ -653,7 +653,7 @@ describe("model router", () => {
     assert.equal(expOut.decision, "block");
     assert.equal(expOut.continue, false);
     assert.match(expOut.reason, /claude-sonnet-5\.6/);
-    assert.match(expOut.reason, /大规模会话重建|高 token/);
+    assert.match(expOut.reason, /large-scale session rebuild|high token/);
 
     const slash = run("/compact");
     assert.equal(slash.status, 0);
@@ -727,7 +727,7 @@ describe("model router", () => {
     });
     const highOut = JSON.parse(highTokenPrompt.stdout);
     assert.equal(highOut.decision, "block");
-    assert.match(highOut.reason, /大规模会话重建|高 token/);
+    assert.match(highOut.reason, /large-scale session rebuild|high token/);
     const blockedHighToken = runHookEvent("PreToolUse", {
       sessionId: sid,
       tool_name: "bash",

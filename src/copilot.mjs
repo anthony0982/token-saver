@@ -136,8 +136,8 @@ function outputTokensOf(event, hasOutputCol) {
 
 function cleanTaskText(raw, maxLen = 72) {
   const text = String(raw ?? "")
-    .replace(/\[[^\]]+\]\(file:\/\/[^)]+\)/g, "[图片]")
-    .replace(/#attachment:\S+/g, "[附件]")
+    .replace(/\[[^\]]+\]\(file:\/\/[^)]+\)/g, "[image]")
+    .replace(/#attachment:\S+/g, "[attachment]")
     .replace(/\s+/g, " ")
     .trim();
   if (!text) return "";
@@ -145,7 +145,7 @@ function cleanTaskText(raw, maxLen = 72) {
 }
 
 function formatWanTokens(tokens) {
-  if (tokens >= 10_000) return `${(tokens / 10_000).toFixed(1)} 万 token`;
+  if (tokens >= 10_000) return `${(tokens / 1000).toFixed(0)}K tokens`;
   return `${tokens} token`;
 }
 
@@ -224,32 +224,32 @@ function analyzeAlternative(item, events, catalog, hasOutputCol) {
         recommended =
           pickSubstitute(candidates, ["kimi-k3.1-pro", "gpt-6-luna", "gemini-4-neon", "mai-code-2-flash"]) ??
           candidates[0];
-        reason = "当前为贵模型；这类轻量/执行任务可直接切到低价非贵模型";
+        reason = "Currently on a pricey model; this light/execution task can switch straight to a low-cost safe model";
       } else {
         recommended =
           pickSubstitute(candidates, ["gemini-4-neon", "kimi-k3.1-pro", "gpt-6-luna", "mai-code-2-flash"]) ??
           candidates.at(-1);
         reason =
           recommended.model === "gemini-4-neon"
-            ? "当前为贵模型；常规/复杂开发及多模态调试建议平替为 gemini-4-neon（保留代码与看图能力）"
-            : "当前为贵模型；建议平替为更低价的安全主力模型";
+            ? "Currently on a pricey model; for routine/complex dev and multimodal debugging, gemini-4-neon is the recommended substitute (keeps coding & image-reading ability)"
+            : "Currently on a pricey model; switch to a cheaper safe workhorse model";
       }
     } else if (isSimple) {
       recommended =
         pickSubstitute(candidates, ["gpt-6-luna", "mai-code-2-flash", "kimi-k3.1-pro"]) ?? candidates[0];
       reason =
         item.requests >= 80
-          ? "高频批量/流程化执行，主流程定型后切到超低价模型跑批可大幅降本"
-          : "轻量修改、部署或真机运行步骤，切到低价轻量模型即可胜任";
+          ? "High-frequency batch/pipeline execution; once the main flow is settled, switching to an ultra-low-cost model for batch runs cuts cost sharply"
+          : "Light edits, deploy or run-on-device steps; a low-cost light model is sufficient";
     } else {
       const kimi = pickSubstitute(candidates, ["kimi-k3.1-pro"]);
       if (kimi && kimi.savedPct >= 0.1) {
         recommended = kimi;
-        reason = "常规功能开发可平替为 kimi-k3.1-pro 稳妥降本；部署/收尾等机械步骤可进一步切低价模型";
+        reason = "Routine feature dev can safely substitute kimi-k3.1-pro to cut cost; deploy/wrap-up mechanical steps can go even cheaper";
       } else {
         recommended =
           pickSubstitute(candidates, ["gpt-6-luna", "mai-code-2-flash", "kimi-k3.1-pro"]) ?? candidates[0];
-        reason = "当前已是主力安全模型；常规步骤拆分后，将机械执行/收尾切到低价模型可显著降本";
+        reason = "Already on a workhorse safe model; after splitting routine steps, moving mechanical execution/wrap-up to a low-cost model saves significantly";
       }
     }
   }
@@ -264,11 +264,11 @@ function analyzeAlternative(item, events, catalog, hasOutputCol) {
 
   let contextTip = null;
   if (item.maxContext >= LONG_CONTEXT_TOKENS && item.rewrites > 0) {
-    contextTip = `峰值上下文达 ${formatWanTokens(item.maxContext)} 且发生 ${item.rewrites} 次缓存重建，配合 /compact 或拆分新会话可再大幅降本`;
+    contextTip = `Peak context reached ${formatWanTokens(item.maxContext)} with ${item.rewrites} cache rewrite(s); combine /compact or split into a new session to cut cost further`;
   } else if (item.maxContext >= LONG_CONTEXT_TOKENS) {
-    contextTip = `峰值上下文达 ${formatWanTokens(item.maxContext)}，建议及时 /compact 或拆分新会话减少每轮重读`;
+    contextTip = `Peak context reached ${formatWanTokens(item.maxContext)}; run /compact or split into a new session soon to reduce per-turn rereads`;
   } else if (item.rewrites > 0) {
-    contextTip = `发生 ${item.rewrites} 次缓存重建，停顿后继续前可先 /compact`;
+    contextTip = `${item.rewrites} cache rewrite(s) occurred; run /compact before resuming after a pause`;
   }
 
   return {
@@ -397,14 +397,14 @@ function readTodaySpend(db) {
           todayTurnStmt
             .all(sessionId)
             .map((r) => cleanTaskText(r.user_message, 60))
-            .filter((t) => t && t !== "[图片]" && t !== "[附件]"),
+            .filter((t) => t && t !== "[image]" && t !== "[attachment]"),
         ),
       ];
       if (prompts.length) {
         task = cleanTaskText(prompts.slice(0, 2).join("；"), 76);
       }
     }
-    if (!task) task = cleanTaskText(summary, 76) || "（未记录任务摘要）";
+    if (!task) task = cleanTaskText(summary, 76) || "(no task summary recorded)";
     taskCache.set(sessionId, task);
     return task;
   };
