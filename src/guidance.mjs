@@ -17,6 +17,13 @@ export const GUIDANCE =
   "again. Keep the normal tools for edits and for commands that change things or run for minutes.\n\n" +
   "Model routing: when `[token-saver model-router]` specifies a `recommended_model` for the current request, " +
   "you MUST pass that model explicitly in the `model` parameter of any `task` subagent you launch for the request " +
-  "(unless the user explicitly asks for a different model). For a `simple` task on an expensive main-chat model, " +
-  "or a `complex` task on a lightweight main-chat model, add a brief one-line reminder suggesting the user switch " +
-  "the main chat to `recommended_model`.";
+  "(unless the user explicitly confirmed a different model).\n\n" +
+  "Expensive-model policy: NEVER automatically use Claude (`claude-*`) or GPT-6.1+ (`gpt-6.1*`, `gpt-6.2*`, " +
+  "`gpt-6.3*`, `gpt-7*`, etc.) models for subagents or automatic routing. Whenever a prompt runs on or requests " +
+  "Claude or GPT-6.1+, STOP and ask the user ONCE for explicit confirmation before executing tools or making " +
+  "changes (unless the user has already explicitly confirmed continuing with that model for the current request). " +
+  "While using Claude or GPT-6.1+, BEFORE starting any large-scale session/cache rebuild or high-token-consumption " +
+  "task (such as repo-wide scans or refactors, multi-subagent batches, large context rewrites, or session compaction/" +
+  "rebuilds), STOP and obtain the user's explicit confirmation first. In autopilot mode, if waiting for confirmation " +
+  "without `ask_user` or if the user declines using the expensive model, reply ONCE and immediately call " +
+  "`task_complete` to end the turn—NEVER stay in a loop without calling `task_complete`.";

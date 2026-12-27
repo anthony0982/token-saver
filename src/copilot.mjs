@@ -8,9 +8,10 @@
 // The file belongs to Copilot and its layout is not a public interface: anything unexpected
 // makes this return null, and the report leaves the section out.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { classifyPrompt, isExpensiveModel } from "./router.mjs";
 import { openReadOnly } from "./store.mjs";
 
 // Copilot bills in AI credits and logs nano-credits; 1 AI credit = $0.01 (GitHub's Copilot billing docs).
@@ -21,9 +22,81 @@ export const LONG_CONTEXT_TOKENS = 200_000;
 const REWRITE_MIN_TOKENS = 50_000;
 const MAX_ROWS = 12;
 const DAILY_DAYS = 14;
+const TODAY_MAX_ITEMS = 20;
+const TOP_ALTERNATIVES = 5;
+const PRICE_LOOKBACK_DAYS = 30;
+const BATCH_OR_DEPLOY_TASK = /运行到|安装到|部署|继续完成|继续生成|继续把|批量|重做|真机|\b(deploy|install|batch|continue all)\b/i;
+const FEATURE_BUILD_TASK = /设计并实现|开个.{0,12}模块|做一个.{0,12}(活动|模块|工具|功能)|架构|重构|接口|开发/i;
 
-export const copilotUsageFile = () =>
-  process.env.TOKEN_SAVER_COPILOT_DB || join(process.env.COPILOT_HOME || join(homedir(), ".copilot"), "session-store.db");
+export const copilotHome = () => process.env.COPILOT_HOME || join(homedir(), ".copilot");
+
+export const copilotUsageFile = () => process.env.TOKEN_SAVER_COPILOT_DB || join(copilotHome(), "session-store.db");
+
+export const copilotSessionEventsFile = (sessionId) => join(copilotHome(), "session-state", sessionId, "events.jsonl");
+
+const ASK_USER_TOOL = /^(ask_user|askuser|ask_user_question|askuserquestion|ask_questions|vscode_askquestions)$/i;
+const ASK_USER_REJECTED = /\b(declined|cancelled|canceled|rejected|abort(ed)?)\b|拒绝|不同意|取消/i;
+
+/**
+ * Inspect a Copilot session's events.jsonl to recover its current active model and whether
+ * the user has already accepted an `ask_user` confirmation in the current turn/model.
+ */
+export function readSessionState({ sessionId, transcriptPath } = {}) {
+  const file =
+    typeof transcriptPath === "string" && transcriptPath
+      ? transcriptPath
+      : typeof sessionId === "string" && sessionId && !sessionId.includes("/") && !sessionId.includes("\\")
+        ? copilotSessionEventsFile(sessionId)
+        : null;
+  if (!file || !existsSync(file)) return { model: null, askUserConfirmed: false };
+  try {
+    const raw = readFileSync(file, "utf8");
+    let model = null;
+    let askUserConfirmed = false;
+    const askUserCalls = new Set();
+    for (const line of raw.split("\n")) {
+      if (!line) continue;
+      if (
+        !line.includes('"session.start"') &&
+        !line.includes('"session.model_change"') &&
+        !line.includes('"user.message"') &&
+        !line.includes('"tool.execution_start"') &&
+        !line.includes('"tool.execution_complete"')
+      ) {
+        continue;
+      }
+      let ev;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const type = ev?.type;
+      const data = ev?.data ?? {};
+      if (type === "session.start" && typeof data.selectedModel === "string" && data.selectedModel) {
+        model = data.selectedModel;
+      } else if (type === "session.model_change" && typeof data.newModel === "string" && data.newModel) {
+        if (data.newModel !== model) askUserConfirmed = false;
+        model = data.newModel;
+      } else if (type === "user.message") {
+        askUserConfirmed = false;
+      } else if (type === "tool.execution_start") {
+        if (typeof data.model === "string" && data.model) model = data.model;
+        if (typeof data.toolName === "string" && ASK_USER_TOOL.test(data.toolName) && typeof data.toolCallId === "string") {
+          askUserCalls.add(data.toolCallId);
+        }
+      } else if (type === "tool.execution_complete" && typeof data.toolCallId === "string" && askUserCalls.has(data.toolCallId)) {
+        const content = typeof data.result?.content === "string" ? data.result.content : JSON.stringify(data.result ?? "");
+        if (data.success !== false && !ASK_USER_REJECTED.test(content)) {
+          askUserConfirmed = true;
+        }
+      }
+    }
+    return { model, askUserConfirmed };
+  } catch {
+    return { model: null, askUserConfirmed: false };
+  }
+}
 
 function localDays(count) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -37,8 +110,360 @@ function localDays(count) {
 /** Price per token, in nano-credits, of each token type on one logged request. */
 function pricesOf(tokenDetailsJson) {
   const prices = {};
-  for (const d of JSON.parse(tokenDetailsJson ?? "[]")) prices[d.tokenType] = d.costPerBatch / d.batchSize;
+  for (const d of JSON.parse(tokenDetailsJson ?? "[]")) {
+    if (d?.tokenType && d.batchSize) prices[d.tokenType] = d.costPerBatch / d.batchSize;
+  }
   return prices;
+}
+
+function tableColumns(db, table) {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+  if (!exists) return null;
+  return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((col) => col.name));
+}
+
+function outputTokensOf(event, hasOutputCol) {
+  if (hasOutputCol && typeof event.output_tokens === "number") return event.output_tokens;
+  try {
+    for (const d of JSON.parse(event.token_details_json ?? "[]")) {
+      if (d?.tokenType === "output" && typeof d.tokenCount === "number") return d.tokenCount;
+    }
+  } catch {
+    // ignore malformed details
+  }
+  return 0;
+}
+
+function cleanTaskText(raw, maxLen = 72) {
+  const text = String(raw ?? "")
+    .replace(/\[[^\]]+\]\(file:\/\/[^)]+\)/g, "[图片]")
+    .replace(/#attachment:\S+/g, "[附件]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return "";
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}
+
+function formatWanTokens(tokens) {
+  if (tokens >= 10_000) return `${(tokens / 10_000).toFixed(1)} 万 token`;
+  return `${tokens} token`;
+}
+
+function buildModelPriceCatalog(db) {
+  const rows = db
+    .prepare(
+      `SELECT model, MAX(id) AS maxId
+         FROM assistant_usage_events
+        WHERE date(created_at, 'localtime') >= date('now', 'localtime', ?)
+        GROUP BY model`,
+    )
+    .all(`-${PRICE_LOOKBACK_DAYS} days`);
+  const detailStmt = db.prepare("SELECT token_details_json FROM assistant_usage_events WHERE id = ?");
+  const catalog = new Map();
+  for (const row of rows) {
+    if (!row.model) continue;
+    const raw = detailStmt.get(row.maxId)?.token_details_json;
+    const price = pricesOf(raw);
+    if (price.input !== undefined) catalog.set(row.model, price);
+  }
+  return catalog;
+}
+
+function simulateModelSpend(events, price, hasOutputCol) {
+  const readRate = price.cache_read ?? price.input;
+  const writeRate = price.cache_write || price.input;
+  const outRate = price.output ?? price.input;
+  let nano = 0;
+  for (const e of events) {
+    const cacheRead = e.cache_read_tokens ?? 0;
+    const uncached = Math.max(0, (e.input_tokens ?? 0) - cacheRead);
+    const out = outputTokensOf(e, hasOutputCol);
+    nano += cacheRead * readRate + uncached * writeRate + out * outRate;
+  }
+  return nano / NANO_CREDITS_PER_USD;
+}
+
+function pickSubstitute(candidates, preferredNames) {
+  for (const name of preferredNames) {
+    const hit = candidates.find((c) => c.model === name);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function analyzeAlternative(item, events, catalog, hasOutputCol) {
+  const spent = item.spent;
+  const candidates = [];
+  for (const [model, price] of catalog) {
+    if (model === item.model || isExpensiveModel(model)) continue;
+    const estSpent = simulateModelSpend(events, price, hasOutputCol);
+    if (estSpent >= spent * 0.95) continue;
+    const saved = spent - estSpent;
+    candidates.push({
+      model,
+      estSpent,
+      saved,
+      savedPct: spent > 0 ? saved / spent : 0,
+    });
+  }
+  candidates.sort((a, b) => a.estSpent - b.estSpent);
+
+  const taskText = `${item.task || ""} ${item.summary || ""}`.trim();
+  const { tier } = classifyPrompt(taskText);
+  const isFeatureBuild = FEATURE_BUILD_TASK.test(taskText);
+  const isBatchOrDeploy =
+    (BATCH_OR_DEPLOY_TASK.test(taskText) && !isFeatureBuild) ||
+    (item.requests >= 150 && /继续|批量|全部|重做/.test(taskText));
+  const isSimple = (tier === "simple" && !isFeatureBuild) || isBatchOrDeploy;
+
+  let recommended = null;
+  let reason = "";
+  if (candidates.length > 0) {
+    if (item.expensive) {
+      if (isSimple) {
+        recommended =
+          pickSubstitute(candidates, ["kimi-k3.1-pro", "gpt-6-luna", "gemini-4-neon", "mai-code-2-flash"]) ??
+          candidates[0];
+        reason = "当前为贵模型；这类轻量/执行任务可直接切到低价非贵模型";
+      } else {
+        recommended =
+          pickSubstitute(candidates, ["gemini-4-neon", "kimi-k3.1-pro", "gpt-6-luna", "mai-code-2-flash"]) ??
+          candidates.at(-1);
+        reason =
+          recommended.model === "gemini-4-neon"
+            ? "当前为贵模型；常规/复杂开发及多模态调试建议平替为 gemini-4-neon（保留代码与看图能力）"
+            : "当前为贵模型；建议平替为更低价的安全主力模型";
+      }
+    } else if (isSimple) {
+      recommended =
+        pickSubstitute(candidates, ["gpt-6-luna", "mai-code-2-flash", "kimi-k3.1-pro"]) ?? candidates[0];
+      reason =
+        item.requests >= 80
+          ? "高频批量/流程化执行，主流程定型后切到超低价模型跑批可大幅降本"
+          : "轻量修改、部署或真机运行步骤，切到低价轻量模型即可胜任";
+    } else {
+      const kimi = pickSubstitute(candidates, ["kimi-k3.1-pro"]);
+      if (kimi && kimi.savedPct >= 0.1) {
+        recommended = kimi;
+        reason = "常规功能开发可平替为 kimi-k3.1-pro 稳妥降本；部署/收尾等机械步骤可进一步切低价模型";
+      } else {
+        recommended =
+          pickSubstitute(candidates, ["gpt-6-luna", "mai-code-2-flash", "kimi-k3.1-pro"]) ?? candidates[0];
+        reason = "当前已是主力安全模型；常规步骤拆分后，将机械执行/收尾切到低价模型可显著降本";
+      }
+    }
+  }
+
+  let budgetAlternative = null;
+  if (recommended && !["gpt-6-luna", "mai-code-2-flash"].includes(recommended.model)) {
+    const ultra = pickSubstitute(candidates, ["gpt-6-luna", "mai-code-2-flash"]);
+    if (ultra && ultra.estSpent < recommended.estSpent * 0.5) {
+      budgetAlternative = ultra;
+    }
+  }
+
+  let contextTip = null;
+  if (item.maxContext >= LONG_CONTEXT_TOKENS && item.rewrites > 0) {
+    contextTip = `峰值上下文达 ${formatWanTokens(item.maxContext)} 且发生 ${item.rewrites} 次缓存重建，配合 /compact 或拆分新会话可再大幅降本`;
+  } else if (item.maxContext >= LONG_CONTEXT_TOKENS) {
+    contextTip = `峰值上下文达 ${formatWanTokens(item.maxContext)}，建议及时 /compact 或拆分新会话减少每轮重读`;
+  } else if (item.rewrites > 0) {
+    contextTip = `发生 ${item.rewrites} 次缓存重建，停顿后继续前可先 /compact`;
+  }
+
+  return {
+    rank: item.rank,
+    sessionId: item.sessionId,
+    project: item.project,
+    model: item.model,
+    expensive: item.expensive,
+    requests: item.requests,
+    spent: item.spent,
+    time: item.time,
+    task: item.task,
+    maxContext: item.maxContext,
+    rewrites: item.rewrites,
+    recommended: recommended ? { ...recommended, reason } : null,
+    budgetAlternative,
+    contextTip,
+  };
+}
+
+function readTodaySpend(db) {
+  const sessionCols = tableColumns(db, "sessions");
+  const usageCols = tableColumns(db, "assistant_usage_events");
+  const turnCols = tableColumns(db, "turns");
+  const hasSummary = Boolean(sessionCols?.has("summary"));
+  const hasOutputCol = Boolean(usageCols?.has("output_tokens"));
+  const hasTurns = Boolean(
+    turnCols?.has("session_id") && turnCols?.has("user_message") && turnCols?.has("timestamp") && turnCols?.has("turn_index"),
+  );
+
+  const today = db.prepare("SELECT date('now', 'localtime') AS day").get().day;
+  const totalRow = db
+    .prepare(
+      `SELECT COUNT(*) AS requests, COALESCE(SUM(total_nano_aiu), 0) AS nano
+         FROM assistant_usage_events
+        WHERE date(created_at, 'localtime') = date('now', 'localtime')`,
+    )
+    .get();
+  const totalRequests = totalRow?.requests ?? 0;
+  const totalSpent = (totalRow?.nano ?? 0) / NANO_CREDITS_PER_USD;
+  if (!totalRequests) {
+    return { day: today, requests: 0, spent: 0, byModel: [], byProject: [], items: [], other: null, top5Alternatives: [] };
+  }
+
+  const byModel = db
+    .prepare(
+      `SELECT model, COUNT(*) AS requests, SUM(total_nano_aiu) AS nano
+         FROM assistant_usage_events
+        WHERE date(created_at, 'localtime') = date('now', 'localtime')
+        GROUP BY model
+        ORDER BY nano DESC`,
+    )
+    .all()
+    .map((r) => {
+      const spent = r.nano / NANO_CREDITS_PER_USD;
+      return {
+        model: r.model,
+        expensive: isExpensiveModel(r.model),
+        requests: r.requests,
+        spent,
+        share: totalSpent > 0 ? spent / totalSpent : 0,
+        avgCost: r.requests ? spent / r.requests : 0,
+      };
+    });
+
+  const byProject = db
+    .prepare(
+      `SELECT s.cwd AS cwd, COUNT(*) AS requests, SUM(e.total_nano_aiu) AS nano
+         FROM assistant_usage_events e
+         LEFT JOIN sessions s ON s.id = e.session_id
+        WHERE date(e.created_at, 'localtime') = date('now', 'localtime')
+        GROUP BY s.cwd
+        ORDER BY nano DESC`,
+    )
+    .all()
+    .map((r) => {
+      const spent = r.nano / NANO_CREDITS_PER_USD;
+      return {
+        name: r.cwd ? basename(r.cwd) : null,
+        path: r.cwd ?? null,
+        requests: r.requests,
+        spent,
+        share: totalSpent > 0 ? spent / totalSpent : 0,
+      };
+    });
+
+  const summarySelect = hasSummary ? "s.summary" : "NULL AS summary";
+  const rewrite = "e.cache_read_tokens = 0 AND e.input_tokens >= ?";
+  const rawItems = db
+    .prepare(
+      `SELECT e.session_id AS sessionId,
+              s.cwd AS cwd,
+              ${summarySelect},
+              e.model AS model,
+              COUNT(*) AS requests,
+              SUM(e.total_nano_aiu) AS nano,
+              MAX(e.input_tokens) AS maxContext,
+              SUM(CASE WHEN ${rewrite} THEN 1 ELSE 0 END) AS rewrites,
+              MIN(datetime(e.created_at, 'localtime')) AS firstAt,
+              MAX(datetime(e.created_at, 'localtime')) AS lastAt
+         FROM assistant_usage_events e
+         LEFT JOIN sessions s ON s.id = e.session_id
+        WHERE date(e.created_at, 'localtime') = date('now', 'localtime')
+        GROUP BY e.session_id, e.model
+        ORDER BY nano DESC`,
+    )
+    .all(REWRITE_MIN_TOKENS);
+
+  const todayTurnStmt = hasTurns
+    ? db.prepare(
+        `SELECT user_message FROM turns
+          WHERE session_id = ?
+            AND date(timestamp, 'localtime') = date('now', 'localtime')
+            AND user_message IS NOT NULL AND trim(user_message) != ''
+          ORDER BY turn_index ASC LIMIT 4`,
+      )
+    : null;
+
+  const taskCache = new Map();
+  const resolveTask = (sessionId, summary) => {
+    if (taskCache.has(sessionId)) return taskCache.get(sessionId);
+    let task = "";
+    if (todayTurnStmt) {
+      const prompts = [
+        ...new Set(
+          todayTurnStmt
+            .all(sessionId)
+            .map((r) => cleanTaskText(r.user_message, 60))
+            .filter((t) => t && t !== "[图片]" && t !== "[附件]"),
+        ),
+      ];
+      if (prompts.length) {
+        task = cleanTaskText(prompts.slice(0, 2).join("；"), 76);
+      }
+    }
+    if (!task) task = cleanTaskText(summary, 76) || "（未记录任务摘要）";
+    taskCache.set(sessionId, task);
+    return task;
+  };
+
+  const allItems = rawItems.map((r, index) => {
+    const spent = r.nano / NANO_CREDITS_PER_USD;
+    const start = r.firstAt ? r.firstAt.slice(11, 16) : "";
+    const end = r.lastAt ? r.lastAt.slice(11, 16) : "";
+    return {
+      rank: index + 1,
+      fullSessionId: r.sessionId,
+      sessionId: r.sessionId.slice(0, 8),
+      project: r.cwd ? basename(r.cwd) : null,
+      path: r.cwd ?? null,
+      model: r.model,
+      expensive: isExpensiveModel(r.model),
+      requests: r.requests,
+      spent,
+      share: totalSpent > 0 ? spent / totalSpent : 0,
+      maxContext: r.maxContext ?? 0,
+      rewrites: r.rewrites ?? 0,
+      time: start && end ? (start === end ? start : `${start}-${end}`) : "",
+      summary: cleanTaskText(r.summary, 76),
+      task: resolveTask(r.sessionId, r.summary),
+    };
+  });
+
+  const catalog = buildModelPriceCatalog(db);
+  const outCol = hasOutputCol ? "output_tokens," : "";
+  const eventsStmt = db.prepare(
+    `SELECT input_tokens, ${outCol} cache_read_tokens, token_details_json
+       FROM assistant_usage_events
+      WHERE session_id = ? AND model = ? AND date(created_at, 'localtime') = date('now', 'localtime')`,
+  );
+
+  const top5Alternatives = allItems
+    .slice(0, TOP_ALTERNATIVES)
+    .map((item) => analyzeAlternative(item, eventsStmt.all(item.fullSessionId, item.model), catalog, hasOutputCol));
+
+  const items = allItems.slice(0, TODAY_MAX_ITEMS).map(({ fullSessionId, summary, ...rest }) => rest);
+  const restItems = allItems.slice(TODAY_MAX_ITEMS);
+  const other = restItems.length
+    ? {
+        count: restItems.length,
+        requests: restItems.reduce((sum, x) => sum + x.requests, 0),
+        spent: restItems.reduce((sum, x) => sum + x.spent, 0),
+      }
+    : null;
+
+  return {
+    day: today,
+    requests: totalRequests,
+    spent: totalSpent,
+    byModel,
+    byProject,
+    items,
+    other,
+    top5Alternatives,
+  };
 }
 
 /** Estimate what compactions in this window saved, minus the cost of running them. */
@@ -147,7 +572,15 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
       const row = dailyByDay.get(day);
       return { day, requests: row?.requests ?? 0, spent: (row?.nano ?? 0) / NANO_CREDITS_PER_USD };
     });
-    return { hours, longContextTokens: LONG_CONTEXT_TOKENS, compaction, conversations: conversations.slice(0, MAX_ROWS), dailySpend };
+    const todaySpend = readTodaySpend(db);
+    return {
+      hours,
+      longContextTokens: LONG_CONTEXT_TOKENS,
+      compaction,
+      conversations: conversations.slice(0, MAX_ROWS),
+      dailySpend,
+      todaySpend,
+    };
   } catch {
     return null;
   } finally {

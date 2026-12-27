@@ -1,165 +1,175 @@
 # token-saver
 
-让 VS Code 里的 AI agent 少吃 token：把大体量的工具输出（命令输出、大文件、日志、diff）挡在上下文之外，只把有用的那一小部分交给模型，完整内容存进本机索引，随时可以再查。
+Keep large tool output out of your VS Code AI agent's context, prevent accidental spending on expensive or overkill models, and monitor both token savings and real Copilot costs in a live local web dashboard.
 
-- **本地运行，零依赖**：只需要 Node.js，数据存在 `~/.token-saver`，不联网。
-- **用户级安装，所有项目自动生效**：配置写在用户目录，不需要每个项目单独设置；每个项目的索引彼此独立。
-- **小输出零损耗**：4 KB 以内的输出原样返回，不加任何包装。
-- **中文可检索**：中日韩文本按二元组切分建索引，标识符按驼峰/下划线拆分。
+- **Local & zero external dependencies**: Runs on Node.js (`>= 22.13`) with built-in `node:sqlite`. All data stays under `~/.token-saver`.
+- **User-level install, automatic across all projects**: Configure once; every project gets its own isolated local FTS5 index.
+- **Zero overhead on small outputs**: Command output `<= 4 KB` and file reads `<= 16 KB` are returned verbatim.
+- **CJK & code-aware search**: Indexes CJK text with bigrams and splits camelCase / snake_case identifiers.
+- **Model routing & cost protection**: Automatically classifies task complexity locally (`0 ms`, `$0`), blocks unconfirmed Claude / GPT-6.1+ and overkill-tier prompts before they hit the model (`0` tokens spent), and guards subagent model selection.
+- **Live 4-tab web report**: Tracks tokens/money saved alongside actual GitHub Copilot spend, Top 5 cheaper-substitute simulations, 24-hour conversation context growth, and daily AI usage-habit advice.
 
-思路参考了 [context-mode](https://github.com/mksglu/context-mode)（沙箱执行 + 本地索引 + hook 拦截），代码为独立实现。
+Inspired by [context-mode](https://github.com/mksglu/context-mode) (sandboxed execution + local indexing + hook interception); implemented independently.
 
-## 安装
+## Features
 
-需要 Node.js 22.13 或更高版本。
+### 1. Context-Trimming MCP Tools
+
+Four local MCP tools keep bulky logs, diffs, and large source files out of the conversation window while storing full content in a searchable per-project SQLite FTS5 index:
+
+| Tool | Behavior |
+|---|---|
+| `ts_run` | Runs code (`shell`, `python`, or `javascript`) in the project directory. Output `<= 4 KB` returns verbatim; longer output is indexed locally and returns only sections matching `intent` (or head & tail if `intent` is omitted). Optional `file` is passed as `$TS_FILE`. |
+| `ts_read` | Reads a file. Files `<= 16 KB` return whole; larger files return a declaration/heading outline with line numbers, sections matching `query`, or an exact `start_line..end_line` range. |
+| `ts_search` | Searches previously stored `ts_run` / `ts_read` output for the current project using BM25 ranking (supports multiple queries per call). |
+| `ts_stats` | Reports total bytes produced vs. bytes sent to the model for the current project. |
+
+The most token-efficient pattern is to **print only the answer** in `ts_run` (e.g., `git log -5 --shortstat` instead of `git log -p -5`).
+
+### 2. Hook Enforcement (`PreToolUse` & `UserPromptSubmit`)
+
+Three layers work together:
+
+1. **MCP tools** — give the agent a compact alternative to dumping raw files/command output.
+2. **Global instructions** — instruct the agent to default to `ts_read` / `ts_run` for inspection and follow model-routing rules.
+3. **Hooks** — enforce guardrails automatically:
+   - **Large-read interception (`PreToolUse`)**: Blocks whole-file reads or bare `cat` calls on files `> 16 KB` and suggests the exact `ts_read` / `ts_run` call instead. Ranged reads, piped/filtered commands, and small files pass through untouched.
+   - **Task-complexity model routing (`UserPromptSubmit`)**: Classifies each prompt locally into three tiers:
+     - `simple` (short lookups, status checks, copy tweaks, quick deploy/run-on-phone/restart commands) → `kimi-k3.1-pro`
+     - `standard` (routine feature work, bug fixes, UI, tests) → `gemini-4-neon`
+     - `complex` (architecture, large refactors, concurrency/security debugging) → `gemini-4-neon`
+   - **Expensive & overkill model protection**:
+     - **Hard-expensive models (`claude-*`, `gpt-6.1+` / `gpt-7*`)**: Never auto-selected. Even if configured in `~/.token-saver/config.json`, the router falls back to a safe model. Prompts on or requesting these models are blocked before hitting the LLM (`0` token cost) until you explicitly confirm. High-token tasks (repo-wide scans/refactors, session/cache rebuilds) require re-confirmation.
+     - **Overkill-tier models**: When the active model exceeds what a `simple` task needs (for example, running `gemini-4-neon` on a quick deploy or status check), `token-saver` blocks the prompt before sending and recommends a cheaper model (`kimi-k3.1-pro` or `gpt-6-luna`).
+     - **How to confirm**: Prefix your prompt with `确认使用` (or `confirm`) to run it once on the current model, or reply `确认继续` to unlock the next prompt.
+     - **Subagent (`task`) protection**: Subagents requesting Claude or GPT-6.1+ trigger a `PreToolUse` `ask` confirmation.
+
+You can customize the safe tier models in `~/.token-saver/config.json`:
+
+```json
+{
+  "models": {
+    "simple": "kimi-k3.1-pro",
+    "standard": "gemini-4-neon",
+    "complex": "gemini-4-neon"
+  }
+}
+```
+
+## Installation
+
+Requires **Node.js 22.13** or later.
 
 ```sh
 git clone https://github.com/anthony0982/token-saver.git
 cd token-saver
-npm link            # 提供 token-saver 命令
-token-saver setup   # 写入用户级配置
+npm link            # installs the `token-saver` CLI
+token-saver setup   # registers MCP server, hooks, and global instructions
 ```
 
-然后重启 VS Code（或新开一个会话），运行 `token-saver doctor` 检查。
+Restart VS Code (or start a new chat), then verify the installation:
 
-`setup` 写入的内容（都在用户目录，改动前会备份到 `~/.token-saver/backups`）：
+```sh
+token-saver doctor
+```
 
-| 文件 | 作用 |
+Files written by `token-saver setup` (user-level only; existing files are backed up to `~/.token-saver/backups` before modification):
+
+| File | Purpose |
 |---|---|
-| VS Code 用户目录下的 `mcp.json` | 注册 `token-saver` MCP server（保留其他 server） |
-| `~/.copilot/hooks/token-saver-vscode.json`、`token-saver.json` | PreToolUse hook，分别是 VS Code 和 Copilot CLI 的格式 |
-| `~/.copilot/instructions/token-saver.instructions.md` | 对所有文件生效的一段使用指引 |
+| VS Code user `mcp.json` | Registers the `token-saver` MCP server (preserves existing servers) |
+| `~/.copilot/hooks/token-saver-vscode.json`, `~/.copilot/hooks/token-saver.json` | `PreToolUse` and `UserPromptSubmit` hooks for VS Code and Copilot CLI |
+| `~/.copilot/instructions/token-saver.instructions.md` | Global agent instructions |
 
-卸载：`token-saver setup --remove`（保留 `~/.token-saver` 里的数据），再 `npm unlink -g token-saver`。
+To uninstall:
 
-## 工作方式
+```sh
+token-saver setup --remove   # keeps data in ~/.token-saver
+npm unlink -g token-saver
+```
 
-三层配合，任何一层单独也能起作用：
+## How to View the Report
 
-1. **工具**（MCP server）——模型用它们代替“把原始输出整段读进来”。
-2. **指引**（instructions 文件 + server 自带的说明）——让模型把这些工具当作“查看类操作”的默认选择，而不是先猜输出大不大。
-3. **hook**（PreToolUse）——兜底：模型要整段读取超过 16 KB 的文件，或直接 `cat` 这样的文件时，拒绝这次调用并给出应改用的 token-saver 调用。带行号范围的读取、经过管道过滤的命令、小文件都直接放行。
+Start the local live dashboard:
 
-### 工具
+```sh
+token-saver report              # opens on http://localhost:4777/
+token-saver report --port 5000  # custom port
+```
 
-| 工具 | 行为 |
-|---|---|
-| `ts_run` | 在项目目录运行代码（shell / python / javascript）。输出 ≤ 4 KB 原样返回；更长则入库，只返回与 `intent` 匹配的片段，没给 `intent` 就返回开头和结尾。`file` 会以 `$TS_FILE` 传给代码。 |
-| `ts_read` | 读文件。≤ 16 KB 原样返回；更大则返回带行号的大纲，或与 `query` 匹配的片段，或精确的 `start_line`..`end_line`。 |
-| `ts_search` | 检索本项目里 `ts_run` / `ts_read` 之前存下的内容，一次可带多个查询。 |
-| `ts_stats` | 报告本项目挡在上下文之外的字节数。 |
+Then open **`http://localhost:4777/`** in your browser.
 
-最省的用法始终是**让代码只打印答案**（例如 `git log -5 --shortstat` 而不是 `git log -p -5`）。`intent` 是关键词检索，适合“在一大堆输出里找某件事”，不适合“总结这一大堆输出”。
+- The page updates **live every 2 seconds** via Server-Sent Events (`/api/stream`) without refreshing.
+- It binds only to `127.0.0.1` and rejects non-localhost `Host` headers.
+- To see estimated dollar savings on the Savings Overview tab, configure your context-token price once:
 
-### 项目目录怎么确定
+```sh
+token-saver price 10 USD     # USD per million context tokens entering the window
+token-saver price            # show current setting
+```
 
-依次取：`--workspace-folder` 参数 → 客户端提供的 MCP roots → server 进程的当前目录。不同宿主提供的信息不一样（VS Code 自带的 MCP 宿主提供 roots，Copilot SDK agent host 只提供当前目录），所以任何一项缺失都不会报错。
+### Understanding the 4 Report Tabs
 
-## 实测
+The dashboard is organized into four tabs (persisted in the URL hash so reloads keep your place):
 
-在一个真实的多仓库工作区上跑了 10 个任务，对比“原始命令输出整段进上下文”和“走 token-saver”。两边都计入了模型需要写出的部分（命令本身或工具参数）。token 用 o200k_base 计数，与你实际使用的模型的分词器会有出入。
+1. **Savings Overview (`#overview`)**
+   - KPI cards for total & today's estimated money saved, tokens kept out of context, block ratio, and tool call count.
+   - 14-day bar chart of daily estimated savings across all projects (requires `token-saver price`).
+   - Per-project breakdown table showing saved tokens, byte reduction (`raw → sent`), tool usage, and last activity.
 
-| 任务 | 原始 token | token-saver | 节省 |
+2. **Today's Spend & Cheaper Alternatives (`#today`)**
+   - Reads GitHub Copilot's local usage log (`~/.copilot/session-store.db`, read-only; 1 AI credit = `$0.01`).
+   - **14-day actual spend chart**: Daily Copilot spend and request counts in local time.
+   - **Today's breakdown**: Summary tables **by model** (flagging expensive models) and **by project**, plus a collapsible full **session × model task breakdown**.
+   - **Top 5 Cheaper-Substitute Analysis**: Simulates what your 5 highest-cost items today would have cost on cheaper safe models (non-Claude, non-GPT-6.1+) using actual per-token rates (`input`, `cache_read`, `cache_write`, `output`) logged in your local DB over the last 30 days—showing recommended substitutes, estimated savings, and warnings for oversized contexts or cache rewrites.
+
+3. **Conversation Context (`#context`)**
+   - Shows active conversations from the last 24 hours sorted by current context size.
+   - Surfaces costs that tool-output trimming cannot eliminate: **per-request reread cost**, **post-pause cache rewrite cost**, total spend, cache-rewrite spend, and **estimated net compaction savings** (avoided reread/rewrite cost minus compaction call cost).
+   - Flags conversations over **200,000 tokens** as oversized—run `/compact` or open a new session to stop paying for full-history rereads and rewrites.
+
+4. **Daily Usage Habit Suggestions (`#habits`)**
+   - Displays daily AI-generated usage habit analyses saved as Markdown under `~/.token-saver/habit-reports/YYYY-MM-DD.md`.
+   - Switch between dates to review recurring cost patterns (e.g., cache-rewrite ratios, overkill model usage) and actionable recommendations on which model to use for each kind of task.
+
+## Benchmarks
+
+Measured across 10 real-world inspection tasks on a multi-repo workspace, comparing raw command/file output dumped into context vs. going through `token-saver` (tokens counted with `o200k_base`, including model-emitted tool calls):
+
+| Task | Raw tokens | token-saver | Saved |
 |---|---:|---:|---:|
-| 读 212 KB 的源文件，了解结构 | 39,039 | 782 | 98.0% |
-| `git log --stat -40`，找某一类改动 | 10,879 | 682 | 93.7% |
-| 从 164 KB 的 lock 文件里查几个依赖的版本 | 66,437 | 255 | 99.6% |
-| 列出一个仓库的全部文件，统计构成 | 35,167 | 300 | 99.1% |
-| 从 26 份文档（271 KB）里查两个问题 | 70,530 | 2,050 | 97.1% |
-| 全仓库 grep 一个词，按文件统计 | 22,667 | 178 | 99.2% |
-| `git log -p -5`，问“改了什么” ※ | 56,980 | 662 | 98.8% |
-| 依赖树里找多版本的包 | 9,192 | 445 | 95.2% |
-| 小输出：`git status` + 最近 5 条提交 | 123 | 130 | −5.7% |
-| 小输出：三条命令，共 4 KB | 1,135 | 1,142 | −0.6% |
-| **合计** | **312,149** | **6,626** | **97.9%** |
+| Read a 212 KB source file to understand structure | 39,039 | 782 | 98.0% |
+| `git log --stat -40` to locate a category of changes | 10,879 | 682 | 93.7% |
+| Look up dependency versions in a 164 KB lockfile | 66,437 | 255 | 99.6% |
+| List all files in a repository and summarize composition | 35,167 | 300 | 99.1% |
+| Answer two questions across 26 docs (271 KB) | 70,530 | 2,050 | 97.1% |
+| Repo-wide grep with per-file counts | 22,667 | 178 | 99.2% |
+| `git log -p -5` asking what changed ※ | 56,980 | 662 | 98.8% |
+| Find multi-version packages in a dependency tree | 9,192 | 445 | 95.2% |
+| Small output: `git status` + last 5 commits | 123 | 130 | −5.7% |
+| Small output: 3 commands totaling 4 KB | 1,135 | 1,142 | −0.6% |
+| **Total** | **312,149** | **6,626** | **97.9%** |
 
-怎么读这张表：
+Notes:
+- These figures represent an upper bound against unrestrained raw reads; agents that already use targeted `grep` and line ranges save less.
+- ※ Keyword-filtering a 232 KB diff with a natural-language `intent` returned irrelevant lines; printing the answer directly (`git log -5 --shortstat`, 708 bytes) is the right approach.
+- Fixed overhead is ~385 tokens for the 4 tool definitions (typically cached) plus ~190 tokens for the instruction file.
 
-- **这是上限，不是日常平均。** 基线是“不加任何克制地把原始输出读进来”。一个本来就会用 grep 和行号范围的 agent，基线没这么高，能省的也就没这么多。
-- **※ 那一行的返回里没有答案。** 对 232 KB 的 diff 用一句自然语言做关键词过滤，拿回来的是不相关的代码行。正确做法是让代码直接打印答案：`git log -5 --shortstat` 只有 708 字节，五个提交齐全。
-- **小输出没有收益**，也基本没有损耗：输出是原样返回的，差的那几个 token 是工具调用的封装。
-- **固定开销**：四个工具的定义约 385 token，每次请求都会带上（通常会被缓存）；指引文件约 190 token（按 4 字节一个 token 估算）。
-
-### 模型会不会主动用
-
-在三个没有做过任何项目级配置的项目里各开一个新会话，给普通的只读分析任务，提示里不提 token-saver：
-
-| 项目 | 模型的工具调用 | token-saver 记录 |
-|---|---|---|
-| 有 58 KB 源文件的 git 仓库 | 全部走 `ts_read` / `ts_run` | 125.5 KB → 15.1 KB |
-| 有 42 KB 源文件的 git 仓库 | 全部走 `ts_read` / `ts_run` | 97.0 KB → 16.9 KB |
-| 最大源文件不到 10 KB 的小项目 | 8 次走 token-saver，1 次原生 `grep` | 34.7 KB → 25.5 KB |
-
-小项目里没什么可省的：内容本来就短，都是原样返回。每个会话还要多一次加载工具的调用。样本只有三个会话、同一个模型，不能当作保证。
-
-自己跑：
+Run the benchmark yourself:
 
 ```sh
-node bench/bench.mjs bench/tasks.example.json --cwd <某个 git 仓库>
+node bench/bench.mjs bench/tasks.example.json --cwd <path-to-git-repo>
 ```
 
-## 报告
+## Scope & Limitations
 
-```sh
-token-saver report            # http://localhost:4777/
-token-saver report --port 5000
-```
+- **Applies to agent tool calls and prompt hooks only.** Inline completions and tool-less chats do not pass through `token-saver`, and it cannot rewrite conversation history itself.
+- **Project directory resolution**: Uses `--workspace-folder` → MCP `roots` → server `cwd`, so missing host capabilities do not fail.
+- **Not a security sandbox**: `ts_run` executes with your user permissions, same as a terminal tool.
+- **`mcp.json` with comments** is not rewritten automatically; `setup` prints the snippet to add manually.
+- Tested on macOS with Node.js 22+; Windows is untested.
 
-一个本机网页，显示每个项目省下了多少 token 和多少钱：总量、今天的量、挡掉比例、各工具调用次数、最近 14 天每天省下的钱（需设置单价）；也会按 Copilot 用量记录显示最近 14 天每天的实际花费。页面开着的时候每 2 秒读一次记录并推送变化，不用刷新。
-
-- 只监听 `127.0.0.1`，并拒绝 Host 不是 localhost 的请求。
-- token 数是估算：按每 4 字节 1 个 token 折算，实际比例随模型和内容变化。
-- “省下”的含义与 `ts_stats` 相同：原始输出（整段命令输出、整个文件）减去实际返回给模型的部分；按行读取和检索不计入。
-- 命令退出后页面即停止更新；需要常驻的话自行用 launchd / systemd 等托管。
-
-### 金额
-
-```sh
-token-saver price 10 USD     # 每百万个进入上下文的 token 的价格
-token-saver price            # 查看当前设置
-```
-
-设置单价后，报告会显示省下的钱：省下的 token × 单价。没有设置时只显示 token，不显示金额——价格随模型和套餐变化，工具不替你猜。
-
-- **单价填什么**：一个新 token 进入上下文时的价格。用支持提示缓存的模型时，新内容按“缓存写入”计费，就填这个价；没有缓存写入价的模型填输入价。GitHub Copilot 的价格见[官方定价页](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)。
-- **偏保守**：每个 token 只算一次。实际上它留在上下文里，之后每一轮对话还会按“缓存读取”价再计一次，这部分没有算进去。
-- **只有一个单价**：记录里没有每次调用用的是哪个模型，所以混用不同价格的模型时，金额只是按你填的那个价估算。
-
-### 对话上下文
-
-报告页下方还有一块“对话上下文”，数据来自 GitHub Copilot 自己的用量记录（`~/.copilot/session-store.db`，只读）。它显示最近 24 小时里每个对话的当前上下文大小、每次请求重读一遍的费用、停顿后重建一次缓存的费用、实际花费和其中用于重建的部分，以及发生过对话压缩时的估算净省金额（少读/少重建的费用减去压缩本身的花费）。
-
-这块是 token-saver **省不了**的钱，放在这里是为了让它看得见：
-
-- 每次请求都会重读整段对话；
-- 停顿超过提示缓存的寿命后，下一次请求要把整段对话重新写入缓存。
-
-两项都按对话大小计费，和工具输出大小关系不大。超过 20 万 token 的对话会标为“过长”，处理办法是在该会话里运行 `/compact`，或新开一个会话。金额按 Copilot 记录的单价折算（1 AI credit = 0.01 美元）。读不到这份记录时，这一块不显示。
-
-## 按任务复杂度路由模型
-
-`token-saver setup` 同时会注册一个 `UserPromptSubmit` hook。每次提交消息前，本地规则（零延迟、不花 API 费用）会把任务分成三档并注入推荐模型：
-
-- `simple`（短查询、查状态、解释概念、改文案/加一列/对齐另一端等机械小改动）→ `gpt-6.1-terra`
-- `standard`（常规写代码、做 UI 页面、修 bug、加接口、写测试）→ `gemini-4-neon`
-- `complex`（架构设计、大型重构、并发/死锁/安全审计等高难排查）→ `claude-fable-5.2`
-
-行为说明：
-
-- **子代理（`task`）自动切换**：配合全局指令，agent 启动子代理时会自动传入该档位的 `model`。
-- **主对话模型提醒**：VS Code 的 `UserPromptSubmit` hook 没有开放直接修改当前主对话模型的接口，因此当主对话模型与任务档位明显不匹配时，agent 会给出一行切换提示。
-- 如需自定义三档模型，可在 `~/.token-saver/config.json` 里写入 `"models": { "simple": "...", "standard": "...", "complex": "..." }`。
-
-## 覆盖范围和局限
-
-- **只对 agent 的工具调用起作用。** 行内补全、不调用工具的普通问答不经过它；它也压缩不了对话历史和系统提示词——VS Code 没有开放拦截模型请求本身的入口。
-- **模型可以不听。** 工具和指引只是让省 token 的路径最好走；hook 是唯一的强制手段，而它只拦“整段读大文件”这一类最明确的情况。
-- **hook 是否被宿主实际执行，取决于宿主。** `token-saver doctor` 的最后两行如实报告“是否有宿主启动过 server”和“是否有宿主执行过 hook”，自检不会让这两行变绿。
-- **不是安全沙箱。** `ts_run` 的代码以你的用户权限运行，和终端工具一样。
-- **`mcp.json` 含注释时不会自动改写**，`setup` 会停下并打印需要手工加入的条目。
-- 只在 macOS + Node 25 上测试过；Windows 未测试。
-
-## 开发
+## Development
 
 ```sh
 npm test

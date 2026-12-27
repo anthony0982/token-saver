@@ -1,7 +1,7 @@
 // `token-saver report`: a local web page with the bytes and tokens kept out of context,
 // per project, updated live.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { readPrice } from "./config.mjs";
@@ -43,6 +43,32 @@ function lastDays(count) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (count - 1 - i));
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   });
+}
+
+const MAX_HABIT_REPORTS = 30;
+
+/** Read daily AI usage-habit reports saved under `<dataDir>/habit-reports/YYYY-MM-DD.md`, newest first. */
+export function readHabitReports(dataDir = dataRoot()) {
+  const dir = join(dataDir, "habit-reports");
+  if (!existsSync(dir)) return [];
+  const entries = [];
+  for (const name of readdirSync(dir)) {
+    if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(name)) continue;
+    const file = join(dir, name);
+    try {
+      const stat = statSync(file);
+      if (!stat.isFile()) continue;
+      entries.push({
+        day: name.slice(0, 10),
+        content: readFileSync(file, "utf8"),
+        updatedAt: stat.mtimeMs,
+      });
+    } catch {
+      // ignore unreadable report file
+    }
+  }
+  entries.sort((a, b) => b.day.localeCompare(a.day));
+  return entries.slice(0, MAX_HABIT_REPORTS);
 }
 
 /** Totals for every project that has recorded at least one call. */
@@ -90,6 +116,7 @@ export function collect(dataDir = dataRoot()) {
     projects,
     unreadable,
     copilot: readConversations(),
+    habitReports: readHabitReports(dataDir),
   };
 }
 
