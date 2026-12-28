@@ -1,7 +1,7 @@
 {
   "name": "token-saver",
   "version": "0.1.0",
-  "description": "Keeps large tool output out of your VS Code AI agent's context: run, read and search through a local index instead of dumping raw output.",
+  "description": "Automatically analyzes your Copilot token usage to rank model costs, recommends cheaper suitable models to save tokens with solid results, and requires confirmation before using expensive models or high-token tasks.",
   "type": "module",
   "bin": {
     "token-saver": "bin/token-saver.mjs"
