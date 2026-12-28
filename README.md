@@ -3,6 +3,8 @@
 **Automatically analyze your Copilot token usage, spot expensive vs. economical models, get smarter model recommendations, and stop accidental token burn with confirmation guardrails.**
 
 `token-saver` reads your real GitHub Copilot usage habits to rank which models actually cost more or less per request, recommends more reasonable cheaper models so you save tokens while keeping solid results, and requires explicit user confirmation before continuing on an expensive model or starting a high-token task. It also trims bulky tool output via local MCP tools and tracks everything in a live local web dashboard.
+<img width="1088" height="703" alt="image" src="https://github.com/user-attachments/assets/df80a9b1-60dd-4915-a8d3-849951f3f6a7" />
+
 
 ## Why token-saver
 
