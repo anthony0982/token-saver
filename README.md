@@ -6,7 +6,7 @@ Keep large tool output out of your VS Code AI agent's context, prevent accidenta
 - **User-level install, automatic across all projects**: Configure once; every project gets its own isolated local FTS5 index.
 - **Zero overhead on small outputs**: Command output `<= 4 KB` and file reads `<= 16 KB` are returned verbatim.
 - **CJK & code-aware search**: Indexes CJK text with bigrams and splits camelCase / snake_case identifiers.
-- **Model routing & cost protection**: Automatically classifies task complexity locally (`0 ms`, `$0`), blocks unconfirmed Claude / GPT-6.1+ and overkill-tier prompts before they hit the model (`0` tokens spent), and guards subagent model selection.
+- **Model routing & cost protection**: Automatically classifies task complexity locally (`0 ms`, `$0`), blocks unconfirmed expensive-model and overkill-tier prompts before they hit the model (`0` tokens spent), and guards subagent model selection. Expensive models are identified by the actual prices in your usage log, not by name.
 - **Live 4-tab web report**: Tracks tokens/money saved alongside actual GitHub Copilot spend, Top 5 cheaper-substitute simulations, 24-hour conversation context growth, and daily AI usage-habit advice.
 
 Inspired by [context-mode](https://github.com/mksglu/context-mode) (sandboxed execution + local indexing + hook interception); implemented independently.
@@ -39,10 +39,10 @@ Three layers work together:
      - `standard` (routine feature work, bug fixes, UI, tests) → `gemini-4-neon`
      - `complex` (architecture, large refactors, concurrency/security debugging) → `gemini-4-neon`
    - **Expensive & overkill model protection**:
-     - **Hard-expensive models (`claude-*`, `gpt-6.1+` / `gpt-7*`)**: Never auto-selected. Even if configured in `~/.token-saver/config.json`, the router falls back to a safe model. Prompts on or requesting these models are blocked before hitting the LLM (`0` token cost) until you explicitly confirm. High-token tasks (repo-wide scans/refactors, session/cache rebuilds) require re-confirmation.
+     - **Hard-expensive models (`Price(Cost / request) > $0.10`)**: Decided from the 30-day average billed cost per request (input + output + cache reads + cache writes) recorded in your local Copilot usage log (the same data as the report's **Model Prices** tab), refreshed every minute. `$0.02–$0.10` is `medium` and `< $0.02` is `cheap`, so cheap models such as `gpt-6.1-terra` are **not** expensive, regardless of their name; models with no recorded spend fall back to the `claude-*` / `gpt-6.1+` name rule. Expensive models are never auto-selected: even if configured in `~/.token-saver/config.json`, the router falls back to a safe model. Prompts on or requesting them are blocked before hitting the LLM (`0` token cost) until you explicitly confirm. High-token tasks (repo-wide scans/refactors, session/cache rebuilds) require re-confirmation.
      - **Overkill-tier models**: When the active model exceeds what a `simple` task needs (for example, running `gemini-4-neon` on a quick deploy or status check), `token-saver` blocks the prompt before sending and recommends a cheaper model (`kimi-k3.1-pro` or `gpt-6-luna`).
-     - **How to confirm**: Prefix your prompt with `确认使用` (or `confirm`) to run it once on the current model, or reply `确认继续` to unlock the next prompt.
-     - **Subagent (`task`) protection**: Subagents requesting Claude or GPT-6.1+ trigger a `PreToolUse` `ask` confirmation.
+     - **How to confirm**: Prefix your prompt with `confirm use` to run it once on the current model, or reply `continue` to unlock the next prompt. Chinese confirmations remain supported for backward compatibility.
+     - **Subagent (`task`) protection**: Subagents requesting an expensive model (by the same price-based rule) trigger a `PreToolUse` `ask` confirmation.
 
 You can customize the safe tier models in `~/.token-saver/config.json`:
 
@@ -121,7 +121,8 @@ The dashboard is organized into four tabs (persisted in the URL hash so reloads 
    - Reads GitHub Copilot's local usage log (`~/.copilot/session-store.db`, read-only; 1 AI credit = `$0.01`).
    - **14-day actual spend chart**: Daily Copilot spend and request counts in local time.
    - **Today's breakdown**: Summary tables **by model** (flagging expensive models) and **by project**, plus a collapsible full **session × model task breakdown**.
-   - **Top 5 Cheaper-Substitute Analysis**: Simulates what your 5 highest-cost items today would have cost on cheaper safe models (non-Claude, non-GPT-6.1+) using actual per-token rates (`input`, `cache_read`, `cache_write`, `output`) logged in your local DB over the last 30 days—showing recommended substitutes, estimated savings, and warnings for oversized contexts or cache rewrites.
+   - **Top 5 Cheaper-Substitute Analysis**: Simulates what your 5 highest-cost items today would have cost on cheaper safe models (those not marked pricey in Model Prices) using actual per-token rates (`input`, `cache_read`, `cache_write`, `output`) logged in your local DB over the last 30 days—showing recommended substitutes, estimated savings, and warnings for oversized contexts or cache rewrites.
+   - **Model Prices**: Ranks every model in your usage log by **Price(Cost / request)**—total billed spend (input + output + cache reads + cache writes) divided by request count—alongside per-1M-token rates, request count, and total spend. Models are tagged `pricey` (`> $0.10`), `medium` (`$0.02–$0.10`), or `cheap` (`< $0.02`); the router's expensive-model blocking and substitute recommendations use exactly this classification.
 
 3. **Conversation Context (`#context`)**
    - Shows active conversations from the last 24 hours sorted by current context size.

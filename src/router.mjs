@@ -1,4 +1,9 @@
 // Zero-latency local task-complexity classifier for the UserPromptSubmit hook.
+
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { openReadOnly } from "./store.mjs";
 //
 // Picks a model tier from the user's prompt so that:
 //   - subagents launched via `task` automatically use the tier's model;
@@ -18,16 +23,90 @@ const CLAUDE_MODEL = /claude/i;
 const GPT_VERSION = /\bgpt[-_ ]?(\d+)(?:\.(\d+))?/i;
 const MODEL_MENTION = /\b(?:claude(?:[-_/][\w.-]+)?|gpt[-_ ]?\d+(?:\.\d+)?(?:[-_][\w.-]+)?)\b/gi;
 
-/** True for Claude models and GPT 6.1+ models, which must never be auto-selected. */
-export function isExpensiveModel(model) {
-  const name = String(model ?? "").trim();
-  if (!name) return false;
+/** Average total billed cost per request (USD) that separates pricey, medium and cheap models. */
+export const EXPENSIVE_REQUEST_COST = 0.1;
+export const MEDIUM_REQUEST_COST = 0.02;
+const PRICE_CACHE_TTL_MS = 60_000;
+let priceCache = { at: 0, table: null };
+
+function isExpensiveByName(name) {
   if (CLAUDE_MODEL.test(name)) return true;
   const gpt = GPT_VERSION.exec(name);
   if (!gpt) return false;
   const major = Number(gpt[1]);
   const minor = gpt[2] ? Number(gpt[2]) : 0;
   return major > 6 || (major === 6 && minor >= 1);
+}
+
+/** Classify a model's average cost per request (USD) into pricey, medium, or cheap. */
+export function modelPriceTier(avgCost) {
+  if (avgCost > EXPENSIVE_REQUEST_COST) return "pricey";
+  if (avgCost >= MEDIUM_REQUEST_COST) return "medium";
+  return "cheap";
+}
+
+/**
+ * Latest per-1M-token prices and 30-day average billed cost per request (USD) for every model in
+ * Copilot's own usage log, keyed by model name. Read once a minute; empty when the log is missing
+ * or unreadable, so the hook never blocks on it. The report's Model Prices tab uses the same data.
+ */
+export function readModelPriceTable({ refresh = false } = {}) {
+  if (!refresh && priceCache.table && Date.now() - priceCache.at < PRICE_CACHE_TTL_MS) return priceCache.table;
+  const table = new Map();
+  try {
+    const file =
+      process.env.TOKEN_SAVER_COPILOT_DB ||
+      join(process.env.COPILOT_HOME || join(homedir(), ".copilot"), "session-store.db");
+    if (existsSync(file)) {
+      const db = openReadOnly(file);
+      try {
+        db.exec("PRAGMA busy_timeout = 500");
+        const rows = db
+          .prepare(
+            `SELECT model, MAX(id) AS maxId, COUNT(*) AS requests, SUM(total_nano_aiu) AS nano
+               FROM assistant_usage_events
+              WHERE model IS NOT NULL AND date(created_at, 'localtime') >= date('now', 'localtime', '-30 days')
+              GROUP BY model`,
+          )
+          .all();
+        const detail = db.prepare("SELECT token_details_json FROM assistant_usage_events WHERE id = ?");
+        for (const row of rows) {
+          const prices = {};
+          try {
+            for (const d of JSON.parse(detail.get(row.maxId)?.token_details_json ?? "[]")) {
+              if (d?.tokenType && d.batchSize) prices[d.tokenType] = (d.costPerBatch / d.batchSize / 1e11) * 1e6;
+            }
+          } catch {
+            // keep avgCost even if token_details_json is malformed
+          }
+          if (row.requests > 0 && row.nano != null) {
+            prices.avgCost = row.nano / 1e11 / row.requests;
+          }
+          if (prices.avgCost !== undefined || prices.input !== undefined) table.set(row.model, prices);
+        }
+      } finally {
+        db.close();
+      }
+    }
+  } catch {
+    // no price data: the name-based fallback below still applies
+  }
+  priceCache = { at: Date.now(), table };
+  return table;
+}
+
+/**
+ * True when a model is expensive enough to require explicit confirmation. Decided by the
+ * recorded average billed cost per request (> EXPENSIVE_REQUEST_COST, i.e. > $0.10/request)
+ * whenever the usage log has spend data for it, so cheaper models like gpt-6.1-terra are not
+ * blocked just because of their name. Models with no recorded cost fall back to the Claude / GPT-6.1+ name rule.
+ */
+export function isExpensiveModel(model, priceTable) {
+  const name = String(model ?? "").trim();
+  if (!name) return false;
+  const prices = (priceTable ?? readModelPriceTable()).get(name);
+  if (prices && typeof prices.avgCost === "number") return prices.avgCost > EXPENSIVE_REQUEST_COST;
+  return isExpensiveByName(name);
 }
 
 /** Coarse cost tier for comparing whether the active model exceeds what a task needs. */
@@ -98,9 +177,9 @@ const QUICK_OPS_PATTERNS = [
 ];
 
 const EXPLICIT_CONFIRM_SHORT =
-  /^(确认|同意|允许|继续|确认继续|同意继续|允许继续|确认使用|同意使用|好的|好吧|没问题|可以|执行吧|继续吧|confirm(ed)?|approve(d)?|agree|yes|proceed|go ahead|ok(ay)?)[!！。.,\s]*$/i;
+  /^(确认|同意|允许|继续|确认继续|同意继续|允许继续|确认使用|同意使用|好的|好吧|没问题|可以|执行吧|继续吧|confirm(ed)?|confirm use|confirm continue|continue|approve(d)?|agree|yes|proceed|go ahead|ok(ay)?)[!！。.,\s]*$/i;
 const EXPLICIT_CONFIRM_PHRASE =
-  /(确认|同意|允许|授权).{0,8}(使用|继续|执行|运行|claude|gpt[-_ ]?[67])|\b(confirm|approve|allow)\b.{0,20}\b(claude|gpt[-_ ]?[67]|proceed|continu(e|ing))\b/i;
+  /(确认|同意|允许|授权).{0,8}(使用|继续|执行|运行|claude|gpt[-_ ]?[67])|\b(confirm|approve|allow)\b.{0,20}\b(claude|gpt[-_ ]?[67]|proceed|continu(e|ing)|use)\b/i;
 
 /** True when the user's message is a standalone confirmation reply (with no separate task body). */
 export function isStandaloneConfirmation(prompt) {
@@ -187,7 +266,7 @@ export function routerContext(decision, { confirmed = false } = {}) {
   const parts = [
     `[token-saver model-router] complexity=${decision.tier}, recommended_model=${decision.model} (${decision.reason}).`,
     `For any \`task\` subagent you launch for this request, explicitly pass model="${decision.model}" unless the user explicitly confirmed another model.`,
-    `Expensive-model policy: NEVER auto-use Claude or GPT-6.1+ models. Any prompt running on or requesting Claude or GPT-6.1+ MUST stop and ask the user for explicit confirmation before proceeding. While on Claude or GPT-6.1+, you MUST also obtain explicit user confirmation before any large-scale session/cache rebuild or high-token-consumption task (e.g. repo-wide scans/refactors, multi-subagent batches, large context rewrites, or session compaction/rebuilds).`,
+    `Expensive-model policy: a model is expensive when its Price(Cost / request) is > $${EXPENSIVE_REQUEST_COST.toFixed(2)} in the report's Model price analysis; models without recorded spend are treated as expensive when named Claude or GPT-6.1+. NEVER auto-use expensive models. Any prompt running on or requesting an expensive model MUST stop and ask the user for explicit confirmation before proceeding. While on an expensive model, you MUST also obtain explicit user confirmation before any large-scale session/cache rebuild or high-token-consumption task (e.g. repo-wide scans/refactors, multi-subagent batches, large context rewrites, or session compaction/rebuilds).`,
   ];
   if (decision.blockedConfiguredModel) {
     parts.push(
@@ -212,7 +291,7 @@ export function routerContext(decision, { confirmed = false } = {}) {
   }
   if (decision.highTokenRisk && !confirmed) {
     parts.push(
-      `[HIGH-TOKEN RISK] This prompt involves a large-scale session rebuild or high token consumption. If running on Claude or GPT-6.1+, STOP and obtain explicit user confirmation before starting.`,
+      `[HIGH-TOKEN RISK] This prompt involves a large-scale session rebuild or high token consumption. If running on an expensive model, STOP and obtain explicit user confirmation before starting.`,
     );
   }
   return parts.join(" ");

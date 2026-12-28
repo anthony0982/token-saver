@@ -11,7 +11,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { classifyPrompt, isExpensiveModel } from "./router.mjs";
+import {
+  classifyPrompt,
+  EXPENSIVE_REQUEST_COST,
+  isExpensiveModel,
+  MEDIUM_REQUEST_COST,
+  modelPriceTier,
+} from "./router.mjs";
 import { openReadOnly } from "./store.mjs";
 
 // Copilot bills in AI credits and logs nano-credits; 1 AI credit = $0.01 (GitHub's Copilot billing docs).
@@ -169,6 +175,45 @@ function buildModelPriceCatalog(db) {
   return catalog;
 }
 
+export function buildModelPriceAnalysis(db) {
+  const rows = db
+    .prepare(
+      `SELECT model, MAX(id) AS maxId, COUNT(*) AS requests, SUM(total_nano_aiu) AS nano
+         FROM assistant_usage_events
+        WHERE model IS NOT NULL
+          AND date(created_at, 'localtime') >= date('now', 'localtime', ?)
+        GROUP BY model`,
+    )
+    .all(`-${PRICE_LOOKBACK_DAYS} days`);
+  const detailStmt = db.prepare("SELECT token_details_json FROM assistant_usage_events WHERE id = ?");
+  const models = [];
+  for (const row of rows) {
+    const raw = detailStmt.get(row.maxId)?.token_details_json;
+    const price = pricesOf(raw);
+    if (price.input === undefined) continue;
+    const output = (price.output ?? price.input) / NANO_CREDITS_PER_USD * 1e6;
+    const spent = (row.nano ?? 0) / NANO_CREDITS_PER_USD;
+    // Average total spend per request includes every billed token type (input, output,
+    // cache reads and cache writes), because it comes from the logged request totals.
+    const avgCost = row.requests ? spent / row.requests : 0;
+    const tier = modelPriceTier(avgCost);
+    models.push({
+      model: row.model,
+      input: price.input / NANO_CREDITS_PER_USD * 1e6,
+      output,
+      cacheRead: (price.cache_read ?? price.input) / NANO_CREDITS_PER_USD * 1e6,
+      cacheWrite: (price.cache_write ?? price.input) / NANO_CREDITS_PER_USD * 1e6,
+      requests: row.requests,
+      spent,
+      avgCost,
+      tier,
+      expensive: tier === "pricey",
+    });
+  }
+  models.sort((a, b) => b.avgCost - a.avgCost || b.output - a.output || a.model.localeCompare(b.model));
+  return models.map((x, i) => ({ rank: i + 1, ...x }));
+}
+
 function simulateModelSpend(events, price, hasOutputCol) {
   const readRate = price.cache_read ?? price.input;
   const writeRate = price.cache_write || price.input;
@@ -191,11 +236,11 @@ function pickSubstitute(candidates, preferredNames) {
   return null;
 }
 
-function analyzeAlternative(item, events, catalog, hasOutputCol) {
+function analyzeAlternative(item, events, catalog, hasOutputCol, priceTable) {
   const spent = item.spent;
   const candidates = [];
   for (const [model, price] of catalog) {
-    if (model === item.model || isExpensiveModel(model)) continue;
+    if (model === item.model || isExpensiveModel(model, priceTable)) continue;
     const estSpent = simulateModelSpend(events, price, hasOutputCol);
     if (estSpent >= spent * 0.95) continue;
     const saved = spent - estSpent;
@@ -289,7 +334,10 @@ function analyzeAlternative(item, events, catalog, hasOutputCol) {
   };
 }
 
-function readTodaySpend(db) {
+function readTodaySpend(db, modelPrices = buildModelPriceAnalysis(db)) {
+  const priceTable = new Map(
+    modelPrices.map((x) => [x.model, { input: x.input, output: x.output, avgCost: x.avgCost }]),
+  );
   const sessionCols = tableColumns(db, "sessions");
   const usageCols = tableColumns(db, "assistant_usage_events");
   const turnCols = tableColumns(db, "turns");
@@ -326,7 +374,7 @@ function readTodaySpend(db) {
       const spent = r.nano / NANO_CREDITS_PER_USD;
       return {
         model: r.model,
-        expensive: isExpensiveModel(r.model),
+        expensive: isExpensiveModel(r.model, priceTable),
         requests: r.requests,
         spent,
         share: totalSpent > 0 ? spent / totalSpent : 0,
@@ -420,7 +468,7 @@ function readTodaySpend(db) {
       project: r.cwd ? basename(r.cwd) : null,
       path: r.cwd ?? null,
       model: r.model,
-      expensive: isExpensiveModel(r.model),
+      expensive: isExpensiveModel(r.model, priceTable),
       requests: r.requests,
       spent,
       share: totalSpent > 0 ? spent / totalSpent : 0,
@@ -442,7 +490,7 @@ function readTodaySpend(db) {
 
   const top5Alternatives = allItems
     .slice(0, TOP_ALTERNATIVES)
-    .map((item) => analyzeAlternative(item, eventsStmt.all(item.fullSessionId, item.model), catalog, hasOutputCol));
+    .map((item) => analyzeAlternative(item, eventsStmt.all(item.fullSessionId, item.model), catalog, hasOutputCol, priceTable));
 
   const items = allItems.slice(0, TODAY_MAX_ITEMS).map(({ fullSessionId, summary, ...rest }) => rest);
   const restItems = allItems.slice(TODAY_MAX_ITEMS);
@@ -572,7 +620,8 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
       const row = dailyByDay.get(day);
       return { day, requests: row?.requests ?? 0, spent: (row?.nano ?? 0) / NANO_CREDITS_PER_USD };
     });
-    const todaySpend = readTodaySpend(db);
+    const modelPrices = buildModelPriceAnalysis(db);
+    const todaySpend = readTodaySpend(db, modelPrices);
     return {
       hours,
       longContextTokens: LONG_CONTEXT_TOKENS,
@@ -580,6 +629,9 @@ export function readConversations(file = copilotUsageFile(), hours = 24) {
       conversations: conversations.slice(0, MAX_ROWS),
       dailySpend,
       todaySpend,
+      modelPrices,
+      expensiveRequestCost: EXPENSIVE_REQUEST_COST,
+      mediumRequestCost: MEDIUM_REQUEST_COST,
     };
   } catch {
     return null;

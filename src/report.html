@@ -67,6 +67,8 @@
   .note + .note { margin-top: 4px; }
   .warn { color: var(--warn); }
   .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--warn); border-radius: 999px; font-size: 11px; color: var(--warn); }
+  .badge.medium { border-color: var(--muted); color: var(--muted); }
+  .badge.cheap { border-color: var(--accent); color: var(--accent); }
   #copilotSummary { font-size: 13px; margin: -6px 0 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #copilotSummary strong { color: var(--accent); font-weight: 650; }
   #copilotNote { margin-top: 14px; }
@@ -133,6 +135,7 @@
   <nav class="tabs" role="tablist" aria-label="Report sections">
     <button type="button" class="tab-btn active" role="tab" data-tab="overview" aria-selected="true">Savings Overview</button>
     <button type="button" class="tab-btn" role="tab" data-tab="today" aria-selected="false">Today's Spend &amp; Alternatives <span class="tab-pill" id="tabTodayPill" hidden></span></button>
+    <button type="button" class="tab-btn" role="tab" data-tab="prices" aria-selected="false">Model Prices <span class="tab-pill" id="tabPricesPill" hidden></span></button>
     <button type="button" class="tab-btn" role="tab" data-tab="context" aria-selected="false">Conversation Context <span class="tab-pill" id="tabContextPill" hidden></span></button>
     <button type="button" class="tab-btn" role="tab" data-tab="habits" aria-selected="false">Daily Habit Suggestions <span class="tab-pill" id="tabHabitsPill" hidden></span></button>
   </nav>
@@ -223,6 +226,21 @@
     </section>
   </div>
 
+  <div class="tab-pane" id="pane-prices" role="tabpanel" hidden>
+    <section class="panel">
+      <h2>Model price analysis (last 30 days)</h2>
+      <p class="note" id="modelPricesSummary"></p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Rank</th><th>Model</th><th>Price(Cost / request)</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th>Requests</th><th>Spend</th></tr></thead>
+          <tbody id="modelPriceRows"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="modelPricesEmpty" hidden>No model price records found in the local Copilot usage database.</div>
+      <p class="note" id="modelPricesNote"></p>
+    </section>
+  </div>
+
   <div class="tab-pane" id="pane-context" role="tabpanel" hidden>
     <section class="panel" id="copilotPanel" hidden>
       <h2 id="copilotTitle"></h2>
@@ -300,7 +318,7 @@ function cell(label, ...children) {
 
 let latest;
 let selectedHabitDay = null;
-const VALID_TABS = new Set(["overview", "today", "context", "habits"]);
+const VALID_TABS = new Set(["overview", "today", "prices", "context", "habits"]);
 
 function activateTab(tab, updateHash = true) {
   const target = VALID_TABS.has(tab) ? tab : "overview";
@@ -463,6 +481,7 @@ function render(d) {
 
   renderDailySpend(d.copilot);
   renderTodaySpend(d.copilot);
+  renderModelPrices(d.copilot);
 
   $("rows").replaceChildren(...d.projects.map((p) => {
     const tr = el("tr");
@@ -501,6 +520,58 @@ function render(d) {
   $("noteEstimate").textContent = "Token counts are estimated at 1 token per " + d.bytesPerToken + " bytes; the real ratio varies by model and content.";
   $("noteUnreadable").hidden = !d.unreadable;
   $("noteUnreadable").textContent = d.unreadable ? d.unreadable + " project store(s) failed to read and are excluded." : "";
+}
+
+function renderModelPrices(c) {
+  const models = c?.modelPrices ?? [];
+  const pill = $("tabPricesPill");
+  pill.hidden = models.length === 0;
+  pill.textContent = String(models.length);
+  $("modelPricesEmpty").hidden = models.length > 0;
+
+  if (!models.length) {
+    $("modelPriceRows").replaceChildren();
+    $("modelPricesSummary").textContent = "";
+    $("modelPricesNote").textContent = "Model pricing comes from token_details_json in the local Copilot usage database.";
+    return;
+  }
+
+  const usdPerMillion = (x) => "$" + x.toFixed(x < 1 ? 4 : 2);
+  const totalSpent = models.reduce((sum, x) => sum + x.spent, 0);
+  const priciest = models[0];
+  const cheapest = models[models.length - 1];
+  $("modelPricesSummary").textContent =
+    models.length + " models found; total recorded spend " + money(totalSpent, "USD") +
+    ". Highest Price(Cost / request): " + priciest.model + " (" + money(priciest.avgCost, "USD") + "); " +
+    "lowest: " + cheapest.model + " (" + money(cheapest.avgCost, "USD") + ").";
+
+  const tierLabel = { pricey: "pricey", medium: "medium", cheap: "cheap" };
+  const tierClass = { pricey: "badge", medium: "badge medium", cheap: "badge cheap" };
+  $("modelPriceRows").replaceChildren(...models.map((x) => {
+    const tr = el("tr");
+    const tier = x.tier ?? (x.expensive ? "pricey" : "cheap");
+    const modelTd = cell("Model", el("span", "name", x.model));
+    modelTd.append(el("span", tierClass[tier] ?? "badge", tierLabel[tier] ?? tier));
+    const priceClass = tier === "pricey" ? "tokens warn" : tier === "cheap" ? "saved" : "tokens";
+    tr.append(
+      cell("Rank", "#" + x.rank),
+      modelTd,
+      cell("Price(Cost / request)", el("span", priceClass, money(x.avgCost, "USD"))),
+      cell("Input", usdPerMillion(x.input)),
+      cell("Output", usdPerMillion(x.output)),
+      cell("Cache read", usdPerMillion(x.cacheRead)),
+      cell("Cache write", usdPerMillion(x.cacheWrite)),
+      cell("Requests", whole.format(x.requests)),
+      cell("Spend", money(x.spent, "USD")),
+    );
+    return tr;
+  }));
+  const expCost = (c?.expensiveRequestCost ?? 0.1).toFixed(2);
+  const medCost = (c?.mediumRequestCost ?? 0.02).toFixed(2);
+  $("modelPricesNote").textContent =
+    "Ranked by Price(Cost / request), which is each model's total billed spend over the last 30 days (input + output + cache reads + cache writes) divided by its request count. " +
+    "Tiers: > $" + expCost + " = pricey (blocked without explicit confirmation and never recommended as substitutes), $" + medCost + "–$" + expCost + " = medium, < $" + medCost + " = cheap. " +
+    "Input / Output / Cache rates are in USD per million tokens using the latest recorded rate. Models with no recorded spend fall back to the Claude / GPT-6.1+ name rule.";
 }
 
 function renderDailySpend(c) {
@@ -659,7 +730,7 @@ function renderTodaySpend(c) {
   }
   $("todayItemRows").replaceChildren(...detailRows);
   $("todayNote").textContent =
-    "Substitute cost is estimated by applying each safe model's actual per-token rates (input / cache read / cache write / output) recorded in your local Copilot usage DB over the last 30 days to today's real token distribution. Only non-Claude, non-GPT-6.1+ models are recommended.";
+    "Substitute cost is estimated by applying each safe model's actual per-token rates (input / cache read / cache write / output) recorded in your local Copilot usage DB over the last 30 days to today's real token distribution. Only models not marked pricey in the Model Prices tab are recommended.";
 }
 
 // What conversations cost, from Copilot's own usage log: this is money token-saver does not reduce.

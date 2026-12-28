@@ -18,12 +18,15 @@ export const GUIDANCE =
   "Model routing: when `[token-saver model-router]` specifies a `recommended_model` for the current request, " +
   "you MUST pass that model explicitly in the `model` parameter of any `task` subagent you launch for the request " +
   "(unless the user explicitly confirmed a different model).\n\n" +
-  "Expensive-model policy: NEVER automatically use Claude (`claude-*`) or GPT-6.1+ (`gpt-6.1*`, `gpt-6.2*`, " +
-  "`gpt-6.3*`, `gpt-7*`, etc.) models for subagents or automatic routing. Whenever a prompt runs on or requests " +
-  "Claude or GPT-6.1+, STOP and ask the user ONCE for explicit confirmation before executing tools or making " +
-  "changes (unless the user has already explicitly confirmed continuing with that model for the current request). " +
-  "While using Claude or GPT-6.1+, BEFORE starting any large-scale session/cache rebuild or high-token-consumption " +
-  "task (such as repo-wide scans or refactors, multi-subagent batches, large context rewrites, or session compaction/" +
-  "rebuilds), STOP and obtain the user's explicit confirmation first. In autopilot mode, if waiting for confirmation " +
-  "without `ask_user` or if the user declines using the expensive model, reply ONCE and immediately call " +
-  "`task_complete` to end the turn—NEVER stay in a loop without calling `task_complete`.";
+  "Expensive-model policy: a model counts as expensive when its Price(Cost / request) in the local usage log is " +
+  "> $0.10 per request (see the report's Model Prices tab; $0.02–$0.10 is medium, < $0.02 is cheap); models with no " +
+  "recorded spend are treated as expensive when named Claude (`claude-*`) or GPT-6.1+ (`gpt-6.1*`, `gpt-6.2*`, " +
+  "`gpt-6.3*`, `gpt-7*`, etc.). Cheap models such as gpt-6.1-terra are NOT expensive even though their name matches. NEVER automatically use expensive models " +
+  "for subagents or automatic routing. Whenever a prompt runs on or requests an expensive model, STOP and ask the " +
+  "user ONCE for explicit confirmation before executing tools or making changes (unless the user has already " +
+  "explicitly confirmed continuing with that model for the current request). While using an expensive model, BEFORE " +
+  "starting any large-scale session/cache rebuild or high-token-consumption task (such as repo-wide scans or " +
+  "refactors, multi-subagent batches, large context rewrites, or session compaction/rebuilds), STOP and obtain the " +
+  "user's explicit confirmation first. In autopilot mode, if waiting for confirmation without `ask_user` or if the " +
+  "user declines using the expensive model, reply ONCE and immediately call `task_complete` to end the turn—NEVER " +
+  "stay in a loop without calling `task_complete`.";

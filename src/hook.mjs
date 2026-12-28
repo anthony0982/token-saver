@@ -155,7 +155,7 @@ export function decideTool(call, limit = READ_LIMIT_BYTES, session = {}) {
   if (isExpensiveModel(activeModel) && !confirmed && !CONFIRMATION_BYPASS_TOOL.test(call.tool)) {
     const scope = pendingHighToken
       ? `a large-scale session rebuild or high-token-consumption task on expensive model "${activeModel}"`
-      : `expensive model "${activeModel}" (Claude / GPT-6.1+)`;
+      : `expensive model "${activeModel}" (Price(Cost / request) > $0.10, or unpriced Claude/GPT-6.1+)`;
     return {
       decision: "deny",
       reason:
@@ -184,8 +184,8 @@ export function decideTool(call, limit = READ_LIMIT_BYTES, session = {}) {
       return {
         decision: "ask",
         reason:
-          `token-saver: subagent requested expensive model "${model}" (Claude / GPT-6.1+). ` +
-          `Auto-use of Claude and GPT-6.1+ models is disabled; explicit user confirmation is required before proceeding.`,
+          `token-saver: subagent requested expensive model "${model}" (Price(Cost / request) > $0.10, or unpriced Claude/GPT-6.1+). ` +
+          `Auto-use of expensive models is disabled; explicit user confirmation is required before proceeding.`,
       };
     }
   }
@@ -256,13 +256,13 @@ export function runHook(eventArgument) {
         }
         blockReason =
           `token-saver: this session is running on pricey model "${decision.activeModel}" and the task involves large-scale session rebuild or high token consumption. Blocked before hitting the model (0 tokens spent). ` +
-          `To continue, prefix your prompt with "确认使用" (confirm use) and resend, or reply "确认继续" first; otherwise switch to ${decision.model}.`;
+          `To continue, prefix your prompt with "confirm use" and resend, or reply "continue" first; otherwise switch to ${decision.model}.`;
       } else {
         confirmed = Boolean(prior?.confirmed && prior.model === decision.activeModel && !prior.pendingHighToken);
         if (!confirmed) {
           blockReason =
-            `token-saver: this session is running on pricey model "${decision.activeModel}" (Claude / GPT-6.1+). Blocked before hitting the model (0 tokens spent). ` +
-            `To keep using this model, prefix your prompt with "确认使用" and resend, or reply "确认继续" first; otherwise switch to ${decision.model}.`;
+            `token-saver: this session is running on pricey model "${decision.activeModel}" (per the Model price analysis). Blocked before hitting the model (0 tokens spent). ` +
+            `To keep using this model, prefix your prompt with "confirm use" and resend, or reply "continue" first; otherwise switch to ${decision.model}.`;
         }
       }
     } else if (decision.overkillActive) {
@@ -301,7 +301,7 @@ export function runHook(eventArgument) {
         }
         blockReason =
           `token-saver: current model "${decision.activeModel}" exceeds what this simple task needs; switching to "${decision.model}" (or the even cheaper gpt-6-luna) saves money. ` +
-          `Blocked before hitting the model (0 tokens spent). To continue on "${decision.activeModel}", prefix your prompt with "确认使用" and resend, or reply "确认继续" first.`;
+          `Blocked before hitting the model (0 tokens spent). To continue on "${decision.activeModel}", prefix your prompt with "confirm use" and resend, or reply "continue" first.`;
       }
     } else if (prior?.pendingOverkill && session.sessionId) {
       writeSessionApproval(session.sessionId, {

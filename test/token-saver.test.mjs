@@ -508,9 +508,12 @@ describe("conversation cost", () => {
         (session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_nano_aiu, initiator, token_details_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'agent', ?, ?)`,
     );
-    // Yesterday reference rows so kimi-k3.1-pro and gpt-6-luna are in the 30-day price catalog
-    add.run("sess-3333", "kimi-k3.1-pro", 10_000, 1_000, 0, 0, 3e9, kimiDetails, atLocalDay(-1));
-    add.run("sess-3333", "gpt-6-luna", 10_000, 1_000, 0, 0, 0.12e9, lunaDetails, atLocalDay(-1));
+    // Yesterday reference rows so kimi-k3.1-pro, gpt-6-luna and gemini-4-neon have realistic 30-day avg costs
+    add.run("sess-3333", "kimi-k3.1-pro", 10_000, 1_000, 0, 0, 3e9, kimiDetails, atLocalDay(-1)); // $0.03 -> medium
+    add.run("sess-3333", "gpt-6-luna", 10_000, 1_000, 0, 0, 0.12e9, lunaDetails, atLocalDay(-1)); // $0.0012 -> cheap
+    for (let i = 0; i < 6; i++) {
+      add.run("sess-3333", "gemini-4-neon", 5_000, 500, 4_000, 0, 1e9, geminiDetails, atLocalDay(-1)); // $0.01 each -> avg $0.07875 (medium)
+    }
     // Today's events
     add.run("sess-1111", "claude-fable-5.2", 300_000, 10_000, 0, 300_000, 340e9, fableDetails, atLocalDay(0)); // $3.40, rewrite + long context
     add.run("sess-2222", "gemini-4-neon", 200_000, 5_000, 100_000, 0, 39e9, geminiDetails, atLocalDay(0)); // $0.39, batch task
@@ -519,7 +522,8 @@ describe("conversation cost", () => {
 
     const { readConversations } = await import("../src/copilot.mjs");
     const { isExpensiveModel } = await import("../src/router.mjs");
-    const { todaySpend } = readConversations(todayFile);
+    const report = readConversations(todayFile);
+    const { todaySpend } = report;
 
     assert.equal(todaySpend.day, localDay(0));
     assert.equal(todaySpend.requests, 3);
@@ -549,6 +553,17 @@ describe("conversation cost", () => {
     assert.equal(second.model, "gemini-4-neon");
     assert.equal(second.recommended.model, "gpt-6-luna");
     assert.ok(second.recommended.saved > 0.35);
+    assert.deepEqual(
+      report.modelPrices.map((x) => [x.rank, x.model, x.tier, x.expensive]),
+      [
+        [1, "claude-fable-5.2", "pricey", true], // $3.40 / req
+        [2, "gemini-4-neon", "medium", false], // $0.07875 / req
+        [3, "kimi-k3.1-pro", "medium", false], // $0.03 / req
+        [4, "gpt-6-luna", "cheap", false], // $0.0012 / req
+      ],
+    );
+    assert.ok(Math.abs(report.modelPrices[0].avgCost - 3.4) < 1e-9);
+    assert.ok(Math.abs(report.modelPrices[1].avgCost - 0.07875) < 1e-9);
   });
 
   test("collect reads daily habit reports newest first", async () => {
@@ -575,8 +590,9 @@ describe("conversation cost", () => {
 });
 
 describe("model router", () => {
-  test("detects Claude and GPT-6.1+ as expensive models", async () => {
+  test("falls back to the Claude/GPT-6.1+ name rule when no price is recorded", async () => {
     const { isExpensiveModel } = await import("../src/router.mjs");
+    const noPrices = new Map();
     for (const model of [
       "claude-fable-5.2",
       "claude-opus-5.6",
@@ -589,15 +605,82 @@ describe("model router", () => {
       "gpt-7-sol",
       "openrouter/OpenRouter/openai/gpt-6.3-astra",
     ]) {
-      assert.equal(isExpensiveModel(model), true, `expected ${model} to be expensive`);
+      assert.equal(isExpensiveModel(model, noPrices), true, `expected ${model} to be expensive`);
     }
     for (const model of ["gpt-6-sol", "gpt-6.0-astra", "gpt-5.6-luna", "gpt-5.3-codex", "gpt-oss-120b", "gemini-4-neon", "kimi-k3.1-pro", ""]) {
-      assert.equal(isExpensiveModel(model), false, `expected ${model} to be allowed`);
+      assert.equal(isExpensiveModel(model, noPrices), false, `expected ${model} to be allowed`);
+    }
+  });
+
+  test("classifies models into pricey / medium / cheap by Price(Cost / request), not by name", async () => {
+    const { isExpensiveModel, modelPriceTier, EXPENSIVE_REQUEST_COST, MEDIUM_REQUEST_COST } = await import("../src/router.mjs");
+    assert.equal(EXPENSIVE_REQUEST_COST, 0.1);
+    assert.equal(MEDIUM_REQUEST_COST, 0.02);
+    assert.equal(modelPriceTier(0.32), "pricey");
+    assert.equal(modelPriceTier(0.1), "medium");
+    assert.equal(modelPriceTier(0.05), "medium");
+    assert.equal(modelPriceTier(0.02), "medium");
+    assert.equal(modelPriceTier(0.009), "cheap");
+
+    const prices = new Map([
+      ["gpt-6.1-terra", { avgCost: 0.009 }],
+      ["gpt-6.1-sol", { avgCost: 0.034 }],
+      ["claude-sonnet-5.5", { avgCost: 0.029 }],
+      ["gpt-6.2-astra", { avgCost: 0.071 }],
+      ["claude-fable-5.2", { avgCost: 0.324 }],
+      ["gpt-6.3-astra", { avgCost: 0.149 }],
+    ]);
+    assert.equal(isExpensiveModel("gpt-6.1-terra", prices), false);
+    assert.equal(isExpensiveModel("gpt-6.1-sol", prices), false);
+    assert.equal(isExpensiveModel("claude-sonnet-5.5", prices), false);
+    assert.equal(isExpensiveModel("gpt-6.2-astra", prices), false);
+    assert.equal(isExpensiveModel("claude-fable-5.2", prices), true);
+    assert.equal(isExpensiveModel("gpt-6.3-astra", prices), true);
+    // Unpriced models still fall back to the name rule.
+    assert.equal(isExpensiveModel("claude-opus-5.6", prices), true);
+    assert.equal(isExpensiveModel("gpt-7-sol", prices), true);
+  });
+
+  test("reads per-model average cost per request and latest token rates from the Copilot usage log", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const file = join(scratch, "price-table.db");
+    const db = new DatabaseSync(file);
+    db.exec("CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY, model TEXT, total_nano_aiu INTEGER, token_details_json TEXT, created_at TEXT)");
+    const details = (input, output) =>
+      JSON.stringify([
+        { tokenType: "input", batchSize: 1e6, costPerBatch: input * 1e11 },
+        { tokenType: "output", batchSize: 1e6, costPerBatch: output * 1e11 },
+      ]);
+    const add = db.prepare("INSERT INTO assistant_usage_events (model, total_nano_aiu, token_details_json, created_at) VALUES (?, ?, ?, ?)");
+    const yesterday = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    add.run("gpt-6.1-terra", 1e9, details(1, 5), yesterday); // $0.01
+    add.run("gpt-6.1-terra", 0.8e9, details(0.7, 3.5), new Date().toISOString()); // $0.008 -> avg $0.009
+    add.run("claude-fable-5.2", 32e9, details(8, 40), new Date().toISOString()); // $0.32 -> pricey
+    db.close();
+
+    const previous = process.env.TOKEN_SAVER_COPILOT_DB;
+    process.env.TOKEN_SAVER_COPILOT_DB = file;
+    try {
+      const { readModelPriceTable, isExpensiveModel } = await import("../src/router.mjs");
+      const table = readModelPriceTable({ refresh: true });
+      const terra = table.get("gpt-6.1-terra");
+      assert.equal(terra.input, 0.7);
+      assert.equal(terra.output, 3.5);
+      assert.ok(Math.abs(terra.avgCost - 0.009) < 1e-9);
+      assert.equal(isExpensiveModel("gpt-6.1-terra", table), false);
+      assert.equal(isExpensiveModel("claude-fable-5.2", table), true);
+    } finally {
+      if (previous === undefined) delete process.env.TOKEN_SAVER_COPILOT_DB;
+      else process.env.TOKEN_SAVER_COPILOT_DB = previous;
     }
   });
 
   test("classifies simple, standard, and complex prompts into safe non-expensive models", async () => {
-    const { classifyPrompt, isExpensiveModel } = await import("../src/router.mjs");
+    const { classifyPrompt, isExpensiveModel, isStandaloneConfirmation, isExplicitConfirmation } = await import("../src/router.mjs");
+    assert.equal(isStandaloneConfirmation("continue"), true);
+    assert.equal(isStandaloneConfirmation("confirm use"), true);
+    assert.equal(isExplicitConfirmation("confirm use: run the demo"), true);
+    assert.equal(isStandaloneConfirmation("确认继续"), true);
     assert.equal(classifyPrompt("再看看").tier, "simple");
     assert.equal(classifyPrompt("再看看").model, "kimi-k3.1-pro");
     assert.equal(classifyPrompt("为什么报错了？").tier, "simple");
@@ -644,7 +727,7 @@ describe("model router", () => {
     const out = JSON.parse(normal.stdout);
     assert.match(out.additionalContext, /complexity=standard/);
     assert.match(out.additionalContext, /recommended_model=gemini-4-neon/);
-    assert.match(out.additionalContext, /NEVER auto-use Claude or GPT-6\.1\+/);
+    assert.match(out.additionalContext, /NEVER auto-use expensive models/);
     assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
 
     const onExpensive = run({ prompt: "对全仓库做大规模批量重构", model: "claude-sonnet-5.6" });
